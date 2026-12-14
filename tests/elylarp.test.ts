@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readIntake } from "../src/check/input.ts";
 import { networkGate, resetGateCache } from "../src/check/network-gate.ts";
+import { findDeployBlock } from "../src/chain/evidence.ts";
 import { ELYSIUM_GENESIS, resetRpcState, Rpc } from "../src/chain/rpc.ts";
 import { networkWithRpc, parseRpcUrls, PRIMARY_NETWORK } from "../src/lib/network.ts";
 import { Store, QUOTAS, visitorKey } from "../src/store.ts";
@@ -210,5 +211,30 @@ test("networkGate: fails over across RPCs when an endpoint rate-limits genesis b
     assert.match(gate.detail, /99901/);
   } finally {
     resetGateCache();
+  }
+});
+
+test("findDeployBlock: narrows a 24M-block span in <= 6 batched eth_getCode calls", async () => {
+  resetRpcState();
+  try {
+    const deployAt = BigInt(18_432_109);
+    let batches = 0;
+    const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      batches++;
+      const reqs = JSON.parse(String(init?.body ?? "[]")) as { id: number; method: string; params: string[] }[];
+      return new Response(JSON.stringify(reqs.map((r) => {
+        if (r.method !== "eth_getCode") return { id: r.id, result: "0x" };
+        const blk = BigInt(r.params[1]);
+        return { id: r.id, result: blk >= deployAt ? "0x60806040" : "0x" };
+      })), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    const rpc = new Rpc(["https://archive.test"], mockFetch);
+    const found = await findDeployBlock(rpc, ["https://archive.test"], "0x0000000000000000000000000000000000000001", BigInt(24_000_000));
+    assert.ok(found !== null);
+    assert.ok(found! <= deployAt && deployAt - found! <= BigInt(100), `expected ${found} near ${deployAt}`);
+    assert.ok(batches <= 6, `expected <= 6 batches, got ${batches}`);
+  } finally {
+    resetRpcState();
   }
 });

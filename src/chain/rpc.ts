@@ -31,6 +31,14 @@ export function resetRpcState(): void {
   pruned.clear();
 }
 
+const verifyKey = (chainId: number | undefined, genesis: string | null | undefined, url: string) =>
+  `${chainId ?? ""}|${genesis ?? ""}|${url}`;
+
+/** Seeds the per-isolate identity cache (e.g. from networkGate) to avoid duplicate eth_chainId roundtrips. */
+export function markRpcVerified(url: string, chainId: number, genesis: string | null | undefined, ok: boolean): void {
+  verified.set(verifyKey(chainId, genesis, url), ok);
+}
+
 function needsArchive(requests: RpcRequest[], opts?: RpcBatchOptions): boolean {
   if (opts?.archive) return true;
   return requests.some((req) => {
@@ -55,7 +63,7 @@ export class Rpc {
   }
 
   private verifyKey(url: string): string {
-    return `${this.verify?.chainId ?? ""}|${this.verify?.genesis ?? ""}|${url}`;
+    return verifyKey(this.verify?.chainId, this.verify?.genesis, url);
   }
 
   private async onChain(url: string): Promise<boolean> {

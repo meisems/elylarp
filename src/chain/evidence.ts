@@ -101,8 +101,32 @@ export async function readCheckpoint(rpc: Rpc, network: NetworkRecord, now: () =
   return headCheckpoint(rpc, network, 64, detail);
 }
 
+/** N-way eth_getCode search (OGsium proof.ts) to locate the earliest block where `address` has code, in <= 6 batches. */
+export async function findDeployBlock(rpc: Rpc, readers: string[], address: string, toBlock: bigint): Promise<bigint | null> {
+  let lo = BigInt(0); let hi = toBlock;
+  const K = BigInt(20);
+  for (let round = 0; round < 6 && hi - lo > BigInt(100); round++) {
+    const span = hi - lo;
+    const probes: bigint[] = [];
+    for (let j = BigInt(1); j <= K; j++) {
+      const b = lo + (span * j) / (K + BigInt(1));
+      if (b > lo && b < hi && probes[probes.length - 1] !== b) probes.push(b);
+    }
+    if (!probes.length) break;
+    const answers = await rpc.batch<string>(probes.map((b) => ({ method: "eth_getCode", params: [address, hexBlock(b)] })), readers, { archive: true }).catch(() => null);
+    if (!answers || answers.some((a) => !a.ok)) return null;
+    const first = answers.findIndex((a) => a.ok && typeof a.value === "string" && a.value.length > 2);
+    if (first === -1) lo = probes[probes.length - 1];
+    else {
+      hi = probes[first];
+      if (first > 0) lo = probes[first - 1];
+    }
+  }
+  return lo;
+}
+
 type Log = { blockNumber?: string; logIndex?: string; transactionHash?: string; topics?: string[]; data?: string; removed?: boolean };
-/** Every Transfer log of the token up to the checkpoint: one full-range read, else batched range chunks. */
+/** Every Transfer log of the token up to the checkpoint: one full-range read, else batched range chunks from deploy block. */
 async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, toBlock: bigint): Promise<{ logs: Log[] } | { error: string }> {
   const readers = network.publicRpcUrls.filter((url) => url !== network.postedViewRpc);
   const filter = (from: bigint, to: bigint) => ({ method: "eth_getLogs", params: [{ address, topics: [TRANSFER], fromBlock: hexBlock(from), toBlock: hexBlock(to) }] });
@@ -113,17 +137,23 @@ async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, t
   for (const url of rpc.orderedEndpoints(readers)) {
     const ask = () => rpc.call<Log[]>(request.method, request.params, [url]).catch((error: Error) => error);
     let whole = await ask();
-    // A reader that could not be reached gets one more try before the next one is asked.
-    if (whole instanceof Error && /could not connect|no answer in time/.test(whole.message)) whole = await ask();
+    // Retry once on transient connection errors or brief rate-limit bursts before moving on.
+    if (whole instanceof Error && /could not connect|no answer in time/i.test(whole.message)) whole = await ask();
+    else if (whole instanceof Error && /rate limit|too many requests|429/i.test(whole.message)) {
+      await new Promise((done) => setTimeout(done, 550));
+      whole = await ask();
+    }
     if (Array.isArray(whole)) return { logs: whole };
     last = whole.message;
     if (!splitter && COUNT_CAP.test(whole.message)) { splitter = url; break; }
   }
   if (splitter) return splitLogs(rpc, splitter, readers, filter, BigInt(0), toBlock);
+  const deployed = await findDeployBlock(rpc, readers, address, toBlock).catch(() => null);
+  const startBlock = deployed ?? BigInt(0);
   const span = BigInt(network.logRangeBlocks);
   const chunks: [bigint, bigint][] = [];
-  for (let from = BigInt(0); from <= toBlock; from += span) chunks.push([from, from + span - BigInt(1) < toBlock ? from + span - BigInt(1) : toBlock]);
-  if (chunks.length > LEDGER_LIMITS.maxChunks) return { error: `No reader returned the whole transfer history (last answer: ${last.slice(0, 120)}), and reading it in ${network.logRangeBlocks}-block pieces would take ${chunks.length} reads, over the ${LEDGER_LIMITS.maxChunks} one check may make.` };
+  for (let from = startBlock; from <= toBlock; from += span) chunks.push([from, from + span - BigInt(1) < toBlock ? from + span - BigInt(1) : toBlock]);
+  if (chunks.length > LEDGER_LIMITS.maxChunks) return { error: `No reader returned the whole transfer history (last answer: ${last.slice(0, 120)}), and reading from block ${startBlock} in ${network.logRangeBlocks}-block pieces would take ${chunks.length} reads, over the ${LEDGER_LIMITS.maxChunks} one check may make.` };
   const logs: Log[] = [];
   for (let index = 0; index < chunks.length; index += LEDGER_LIMITS.chunksPerBatch) {
     const answers = await rpc.batch<Log[]>(chunks.slice(index, index + LEDGER_LIMITS.chunksPerBatch).map(([from, to]) => filter(from, to)), readers);

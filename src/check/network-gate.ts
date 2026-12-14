@@ -3,6 +3,7 @@
 // unreadable reader disables live chain evidence for that check (Insufficient coverage, with the reason) and never
 // falls back to another network that shares the Elysium name. Provisional standing stays on every answer.
 
+import { markRpcVerified } from "../chain/rpc.ts";
 import type { NetworkRecord } from "../lib/network.ts";
 
 /** Genesis hashes read from two independent readers (rpc.elyscan.live, rpc.boxa.club) on 1 November 2026. */
@@ -29,7 +30,10 @@ async function readIdentity(network: NetworkRecord, fetcher: typeof fetch, pinne
       if (pinned && !genesis) continue;
       let chainOk = false;
       try { chainOk = Number(BigInt(chain)) === network.chainId; } catch { continue; }
-      if (chainOk && (!pinned || genesis === pinned)) return { chain, genesis };
+      if (chainOk && (!pinned || genesis === pinned)) {
+        if (network.chainId !== null) markRpcVerified(url, network.chainId, pinned ?? null, true);
+        return { chain, genesis };
+      }
       fallbackMismatch ??= { chain, genesis };
     } catch { /* the next endpoint */ }
   }
