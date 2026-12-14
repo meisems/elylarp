@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readIntake } from "../src/check/input.ts";
+import { networkGate, resetGateCache } from "../src/check/network-gate.ts";
 import { ELYSIUM_GENESIS, resetRpcState, Rpc } from "../src/chain/rpc.ts";
 import { networkWithRpc, parseRpcUrls, PRIMARY_NETWORK } from "../src/lib/network.ts";
 import { Store, QUOTAS, visitorKey } from "../src/store.ts";
@@ -183,5 +184,31 @@ test("rpc failover: verifies chain/genesis, rests rate-limited nodes, and avoids
     assert.deepEqual(calls, ["https://archive.test"]);
   } finally {
     resetRpcState();
+  }
+});
+
+test("networkGate: fails over across RPCs when an endpoint rate-limits genesis block in the batch", async () => {
+  resetGateCache();
+  try {
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://partial.test") {
+        return new Response(JSON.stringify([
+          { id: 1, result: "0x1863d" },
+          { id: 2, error: { code: -32017, message: "Rate Limit Exceeded" } },
+        ]), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify([
+        { id: 1, result: "0x1863d" },
+        { id: 2, result: { hash: ELYSIUM_GENESIS } },
+      ]), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    const net = { ...PRIMARY_NETWORK, publicRpcUrls: ["https://partial.test", "https://full.test"] };
+    const gate = await networkGate(net, mockFetch);
+    assert.equal(gate.validated, true);
+    assert.match(gate.detail, /99901/);
+  } finally {
+    resetGateCache();
   }
 });

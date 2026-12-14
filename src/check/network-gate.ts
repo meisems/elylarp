@@ -13,18 +13,27 @@ export interface GateResult { validated: boolean; detail: string; checkedAt: num
 const cache = new Map<string, GateResult>();
 const TTL_MS = 10 * 60_000;
 
-/** One JSON-RPC batch to the first public endpoint that answers it completely. */
-async function readIdentity(network: NetworkRecord, fetcher: typeof fetch): Promise<{ chain: string; genesis: string | null } | null> {
+/** One JSON-RPC batch across public endpoints until one answers chain ID + genesis completely. */
+async function readIdentity(network: NetworkRecord, fetcher: typeof fetch, pinned?: string): Promise<{ chain: string; genesis: string | null } | null> {
+  let fallbackMismatch: { chain: string; genesis: string | null } | null = null;
   for (const url of network.publicRpcUrls) {
     try {
       const response = await fetcher(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }, { jsonrpc: "2.0", id: 2, method: "eth_getBlockByNumber", params: ["0x0", false] }]), signal: AbortSignal.timeout(5000) });
       if (!response.ok) continue;
-      const body = await response.json() as { id: number; result?: unknown }[];
-      const chain = body.find((item) => item.id === 1)?.result; const block = body.find((item) => item.id === 2)?.result as { hash?: string } | null | undefined;
-      if (typeof chain === "string") return { chain, genesis: typeof block?.hash === "string" ? block.hash.toLowerCase() : null };
+      const body = await response.json() as unknown;
+      if (!Array.isArray(body)) continue;
+      const chain = body.find((item) => item?.id === 1)?.result;
+      const block = body.find((item) => item?.id === 2)?.result as { hash?: string } | null | undefined;
+      if (typeof chain !== "string") continue;
+      const genesis = typeof block?.hash === "string" ? block.hash.toLowerCase() : null;
+      if (pinned && !genesis) continue;
+      let chainOk = false;
+      try { chainOk = Number(BigInt(chain)) === network.chainId; } catch { continue; }
+      if (chainOk && (!pinned || genesis === pinned)) return { chain, genesis };
+      fallbackMismatch ??= { chain, genesis };
     } catch { /* the next endpoint */ }
   }
-  return null;
+  return fallbackMismatch;
 }
 
 export async function networkGate(network: NetworkRecord, fetcher: typeof fetch = fetch, now = Date.now()): Promise<GateResult> {
@@ -33,8 +42,8 @@ export async function networkGate(network: NetworkRecord, fetcher: typeof fetch 
   let outcome: GateResult;
   if (network.chainId === null) outcome = { validated: false, detail: `${network.name} has no published chain ID.`, checkedAt: now };
   else {
-    const read = await readIdentity(network, (input, init) => fetcher(input, init));
     const pinned = PINNED_GENESIS[network.id];
+    const read = await readIdentity(network, (input, init) => fetcher(input, init), pinned);
     if (!read) outcome = { validated: false, detail: "The network's readers did not answer the identity check.", checkedAt: now };
     else if (Number(BigInt(read.chain)) !== network.chainId) outcome = { validated: false, detail: `The reader answered chain ${Number(BigInt(read.chain))}, not ${network.chainId}.`, checkedAt: now };
     else if (pinned && read.genesis !== pinned) outcome = { validated: false, detail: "The reader's genesis block does not match the pinned genesis hash.", checkedAt: now };
