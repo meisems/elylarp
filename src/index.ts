@@ -10,7 +10,7 @@ import { PRIMARY_NETWORK } from "./lib/network.ts";
 import { resolveText } from "./intake.ts";
 import { REUSE_MS, Store, visitorKey } from "./store.ts";
 import { handleTelegram, telegramReady } from "./telegram.ts";
-import { serveAsset } from "./web/assets.ts";
+import { serveAsset, serveFavicon } from "./web/assets.ts";
 import { docPage } from "./web/docs.ts";
 import { page, THEME_SCRIPT } from "./web/layout.ts";
 import { MARK } from "./web/images.ts";
@@ -130,7 +130,8 @@ export default {
       if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Method not allowed." }, 405, { allow: "GET, HEAD" });
 
       const asset = serveAsset(path); if (asset) return asset;
-      if (path === "/favicon.svg" || path === "/favicon.ico") return Response.redirect(new URL(MARK.favicon, request.url).toString(), 301);
+      const favicon = serveFavicon(path); if (favicon) return favicon;
+      if (path === "/favicon.ico") return Response.redirect(new URL(MARK.faviconPng, request.url).toString(), 301);
 
       if (path === "/robots.txt") return new Response("User-agent: *\nAllow: /\nDisallow: /api/\n", { headers: { "content-type": "text/plain", "cache-control": "public, max-age=86400" } });
       if (path === "/") return html(page({ title: BRAND.name, path, origin, active: "check", main: await home(env) }));

@@ -15,8 +15,7 @@
     "ELYLARP_PUBLIC_URL": ""
   },
   "d1_databases": [
-    // PLACEHOLDER id: replace with the id of the D1 database "elylarp" once the owner creates it (see README).
-    { "binding": "DB", "database_name": "elylarp", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "elylarp", "database_id": "007b936c-0a51-4cac-bce9-e5ebc33fada4", "migrations_dir": "migrations" }
   ]
   // No "triggers": ElyLarp has no cron. No Durable Objects.
 }

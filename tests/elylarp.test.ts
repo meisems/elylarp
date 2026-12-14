@@ -90,3 +90,31 @@ test("report pages: a saved report renders with its verdict words and no 0–100
   assert.doesNotMatch(html, /\/100\b|score/i);
   assert.equal((await get("/r/nope-not-there", undefined, e)).status, 404);
 });
+
+test("home page and theme assets: boot overlay, dual theme marks, SVG favicons, and themed hero CSS are served", async () => {
+  const homeRes = await get("/");
+  assert.equal(homeRes.status, 200);
+  const homeHtml = await homeRes.text();
+  assert.match(homeHtml, /id="ely-boot"/);
+  assert.match(homeHtml, /mark-light/);
+  assert.match(homeHtml, /mark-dark/);
+  assert.match(homeHtml, /id="ely-fav"/);
+
+  for (const favPath of ["/favicon.svg", "/favicon-light.svg", "/favicon-dark.svg"]) {
+    const res = await get(favPath);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /image\/svg\+xml/);
+    assert.match(await res.text(), /<svg[^>]+viewBox="0 0 64 64"/);
+  }
+
+  const cssMatch = /href="(\/a\/site\.[^"]+\.css)"/.exec(homeHtml);
+  assert.ok(cssMatch, "site.css link present");
+  const css = await (await get(cssMatch[1])).text();
+  assert.match(css, /touchstone-light-768/);
+  assert.match(css, /touchstone-768/);
+  assert.match(css, /boot-exit/);
+  assert.match(css, /mark-dark/);
+
+  const docsHtml = await (await get("/docs")).text();
+  assert.doesNotMatch(docsHtml, /id="ely-boot"/);
+});

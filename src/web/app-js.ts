@@ -9,7 +9,14 @@ var root=document.documentElement;
 /* ---------- theme: diagonal streaks rubbed out from the toggle ---------- */
 var KEY="ely-theme",MS=700,STEPS=24,SLAT=26,ANGLE=-9*Math.PI/180;
 function label(btn){var dark=root.dataset.theme==="dark";btn.setAttribute("aria-label",dark?"Switch to light theme":"Switch to dark theme");}
-function apply(t){root.dataset.theme=t;document.querySelectorAll("[data-theme-toggle]").forEach(label);}
+function apply(t){
+  root.dataset.theme=t;
+  var fav=document.getElementById("ely-fav");
+  if(fav){var u=fav.getAttribute(t==="dark"?"data-dark":"data-light");if(u)fav.setAttribute("href",u);}
+  var tc=document.getElementById("ely-tc");
+  if(tc)tc.setAttribute("content",t==="dark"?"#121418":"#f2eee6");
+  document.querySelectorAll("[data-theme-toggle]").forEach(label);
+}
 function frames(w,h,ox,oy){
   // Slats run at the mark's streak angle. Each one grows from the point nearest the toggle to both ends; slats further
   // from the toggle start later, and every other slat trails a little. Every frame draws the same number of shapes.
@@ -39,6 +46,14 @@ function setTheme(t,btn){
 }
 document.querySelectorAll("[data-theme-toggle]").forEach(function(btn){label(btn);btn.addEventListener("click",function(){setTheme(root.dataset.theme==="dark"?"light":"dark",btn)})});
 try{matchMedia("(prefers-color-scheme: dark)").addEventListener("change",function(e){if(!localStorage.getItem(KEY))apply(e.matches?"dark":"light")})}catch(_){}
+var bootEl=document.getElementById("ely-boot");
+if(bootEl){
+  if(root.dataset.boot==="1"){
+    var endBoot=function(){delete root.dataset.boot;if(bootEl.parentNode)bootEl.remove();};
+    bootEl.addEventListener("animationend",function(e){if(e.target===bootEl)endBoot();});
+    setTimeout(endBoot,1650);
+  }else{bootEl.remove();}
+}
 
 /* ---------- small helpers ---------- */
 document.addEventListener("click",function(e){
