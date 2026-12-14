@@ -52,10 +52,33 @@ export const NETWORKS: Record<NetworkId, NetworkRecord> = {
     name: "Elysium", shortName: "Elysium 99901",
     standing: "Elysium mainnet: Kinetiq's Orbit rollup settling to HyperEVM, chain ID 99901 as published in its docs.",
     native: { symbol: "HYPE", decimals: 18 }, wrappedNative: "0xba876237b0f021a6c6d852d6c26e107997cc5e81",
-    // Kinetiq's official RPC first: it answers eth_getLogs over any block range up to 10,000 logs (the ledger halves the
-    // range past that). Community readers follow in case it is down. rpc.boxa.club is the batch-posted view.
-    publicRpcUrls: ["https://rpc.elysium.kinetiq.xyz", "https://rpc.elyscan.live", "https://rpc.agoradex.app", "https://rpc-live.boxa.club", "https://rpc.boxa.club"], postedViewRpc: "https://rpc.boxa.club",
-    rpcOperators: { "rpc.elysium.kinetiq.xyz": "Kinetiq's official Elysium RPC", "rpc.elyscan.live": "Elyscan explorer RPC (community)", "rpc.agoradex.app": "AgoraDex RPC (community, logs in 10,000-block pieces)", "rpc-live.boxa.club": "Boxa community RPC (sequencer view)", "rpc.boxa.club": "Boxa community RPC (batch-posted view)" },
+    // Kinetiq's official RPC first, followed by all live & community Elysium readers (matching OGsium's RPC pool +
+    // Ascend/Chainzy/Boxa readers) with per-isolate health resting and archive tracking. rpc.boxa.club is batch-posted.
+    publicRpcUrls: [
+      "https://rpc.elysium.kinetiq.xyz",
+      "https://rpc.montramarkets.xyz",
+      "https://rpc.agoradex.app",
+      "https://rpc.elyscan.live",
+      "https://rpc.mesa.cx",
+      "https://rpc.betweenquotes.xyz",
+      "https://rpc.ascendlaunch.xyz",
+      "https://rpc.chainzy.io",
+      "https://rpc-live.boxa.club",
+      "https://rpc.boxa.club",
+    ],
+    postedViewRpc: "https://rpc.boxa.club",
+    rpcOperators: {
+      "rpc.elysium.kinetiq.xyz": "Kinetiq's official Elysium RPC",
+      "rpc.montramarkets.xyz": "Montra Markets RPC (community)",
+      "rpc.agoradex.app": "AgoraDex RPC (community, archive, logs in 10,000-block pieces)",
+      "rpc.elyscan.live": "Elyscan explorer RPC (community)",
+      "rpc.mesa.cx": "Mesa RPC (community)",
+      "rpc.betweenquotes.xyz": "BetweenQuotes RPC (community)",
+      "rpc.ascendlaunch.xyz": "Ascend Launch RPC (community)",
+      "rpc.chainzy.io": "Chainzy RPC (community)",
+      "rpc-live.boxa.club": "Boxa community RPC (sequencer view)",
+      "rpc.boxa.club": "Boxa community RPC (batch-posted view)",
+    },
     alchemySlug: "elysium-mainnet", explorerUrl: "https://elysium.kinetiq.xyz/explorer", blockscoutRest: null, logRangeBlocks: 10_000,
     settlement: { parentChain: "HyperEVM", parentChainId: 999, rollupContract: "0x508c173dfe5f737b3493195bf785d71fa76fd217", note: "Arbitrum Orbit rollup settling to HyperEVM; a block can stay unposted for a while after it is sequenced." },
     features: { boxa: true, kleos: true, walletReview: false, nativeFundingSignals: false },
@@ -80,3 +103,28 @@ export const networkReady = (network: NetworkRecord = PRIMARY_NETWORK) => networ
 export const SCANNED_NETWORKS: NetworkRecord[] = [PRIMARY_NETWORK];
 export const networkByChainId = (chainId: number | null | undefined): NetworkRecord | undefined => SCANNED_NETWORKS.find((item) => item.chainId === chainId);
 export const NETWORK: NetworkRecord = PRIMARY_NETWORK;
+
+/** Parses a comma-separated list of HTTPS RPC URLs (OGsium RPC_URLS env convention), deduplicated in order. */
+export function parseRpcUrls(raw?: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of (raw ?? "").split(",")) {
+    const url = part.trim();
+    if (/^https:\/\/[^\s]+$/.test(url) && !seen.has(url)) {
+      seen.add(url);
+      out.push(url);
+    }
+  }
+  return out;
+}
+
+/** Returns a NetworkRecord overridden with env RPC_URLS when configured. */
+export function networkWithRpc(raw?: string, base: NetworkRecord = PRIMARY_NETWORK): NetworkRecord {
+  const urls = parseRpcUrls(raw);
+  if (!urls.length) return base;
+  return {
+    ...base,
+    publicRpcUrls: urls,
+    postedViewRpc: base.postedViewRpc && urls.includes(base.postedViewRpc) ? base.postedViewRpc : undefined,
+  };
+}

@@ -6,7 +6,7 @@ import { BRAND } from "./brand.ts";
 import { GECKO, geckoGet, knownImage, trendingBoard } from "./chain/gecko.ts";
 import { coinStamp, type CheckResult } from "./check/check-result.ts";
 import { runCheck, type CheckEvent } from "./check/run.ts";
-import { PRIMARY_NETWORK } from "./lib/network.ts";
+import { networkWithRpc, PRIMARY_NETWORK } from "./lib/network.ts";
 import { resolveText } from "./intake.ts";
 import { REUSE_MS, Store, visitorKey } from "./store.ts";
 import { handleTelegram, telegramReady } from "./telegram.ts";
@@ -20,6 +20,8 @@ export interface Env {
   DB: D1Database;
   /** Optional public origin (e.g. https://elylarp.example); otherwise the request's own origin. */
   ELYLARP_PUBLIC_URL?: string;
+  /** Comma-separated Elysium public RPC endpoints (overrides default list when non-empty). */
+  RPC_URLS?: string;
   /** Secret: salt for hashing visitors' addresses in the quota table. */
   ELYLARP_HASH_SALT?: string;
   /** Secrets for the Telegram bot; the bot stays off until both exist and BRAND.telegramBot is set. */
@@ -63,7 +65,7 @@ export async function checkFlow(env: Env, q: string, who: string, via: "web" | "
   }
   const allowed = await store.allow(await visitorKey(who, env.ELYLARP_HASH_SALT ?? "elylarp-dev-salt"));
   if (!allowed.ok) { emit({ t: "error", message: allowed.scope === "visitor" ? `Too many checks from you just now. Try again in ${Math.ceil(allowed.retryAfter / 60)} min.` : `${BRAND.name} has reached its hourly check limit. Try again in ${Math.ceil(allowed.retryAfter / 60)} min.` }); return null; }
-  const result = await runCheck(input, { collect: { history: store.history() } }, emit);
+  const result = await runCheck(input, { network: networkWithRpc(env.RPC_URLS), collect: { history: store.history() } }, emit);
   result.notes.push(...notes);
   if (!result.target?.contract) { emit({ t: "error", message: result.log.find((line) => /No contract|did not answer/.test(line.text))?.text ?? "No coin was found at that address on Elysium." }); return null; }
   const id = await store.save(result, { listed, via });

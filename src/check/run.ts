@@ -8,7 +8,7 @@ import { readTokenEvidence, locate as locateOnChain, type TokenEvidence } from "
 import { isMetadataUri, type LaunchRecord } from "../chain/launch.ts";
 import { marketNow, tokenInfo, type MarketNow, type TokenInfo } from "../chain/gecko.ts";
 import { sha256Hex } from "../lib/links.ts";
-import { PRIMARY_NETWORK } from "../lib/network.ts";
+import { PRIMARY_NETWORK, type NetworkRecord } from "../lib/network.ts";
 import type { Location } from "../lib/locate.ts";
 import { isRecordUrl, narrativeSummary, NARRATIVE_DERIVATION, type CheckResult, type DistributionResult, type StoryDigest } from "./check-result.ts";
 import { chainFactsFrom, controlsFrom, distributionFrom, onchainSignals } from "./distribution.ts";
@@ -36,6 +36,7 @@ export type CheckEvent =
 export interface CheckDeps {
   fetcher?: typeof fetch;
   now?: () => number;
+  network?: NetworkRecord;
   locate?: (address: string) => Promise<Location>;
   gate?: () => Promise<GateResult>;
   read?: (address: string) => Promise<TokenEvidence>;
@@ -61,7 +62,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps, emit: (event:
     try { const value = await work(); emit({ t: "phase", phase, state: "done", ms: clock() - at }); return value; }
     catch (error) { emit({ t: "phase", phase, state: "failed", ms: clock() - at }); throw error; }
   };
-  const network = PRIMARY_NETWORK;
+  const network = deps.network ?? PRIMARY_NETWORK;
 
   // 1. Find the coin: contract code on chain 99901, and the reader's identity (chain ID + pinned genesis).
   const resolved = await step("resolve", async () => {

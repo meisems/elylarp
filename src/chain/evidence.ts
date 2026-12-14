@@ -110,7 +110,7 @@ async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, t
   // the answer has too many logs (Elysium's official reader caps answers at 10,000 logs, not blocks) is asked in halves.
   const request = filter(BigInt(0), toBlock);
   let splitter: string | null = null; let last = "no reader answered";
-  for (const url of readers) {
+  for (const url of rpc.orderedEndpoints(readers)) {
     const ask = () => rpc.call<Log[]>(request.method, request.params, [url]).catch((error: Error) => error);
     let whole = await ask();
     // A reader that could not be reached gets one more try before the next one is asked.
@@ -119,7 +119,7 @@ async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, t
     last = whole.message;
     if (!splitter && COUNT_CAP.test(whole.message)) { splitter = url; break; }
   }
-  if (splitter) return splitLogs(rpc, splitter, filter, BigInt(0), toBlock);
+  if (splitter) return splitLogs(rpc, splitter, readers, filter, BigInt(0), toBlock);
   const span = BigInt(network.logRangeBlocks);
   const chunks: [bigint, bigint][] = [];
   for (let from = BigInt(0); from <= toBlock; from += span) chunks.push([from, from + span - BigInt(1) < toBlock ? from + span - BigInt(1) : toBlock]);
@@ -136,15 +136,23 @@ async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, t
 }
 
 const COUNT_CAP = /logs? count|too many logs|more than \d+ (results|logs)|query returned more than|response size/i;
-/** Reads [from, to] from one reader, halving any range it refuses for having too many logs. Ranges go out in batches. */
-async function splitLogs(rpc: Rpc, url: string, filter: (from: bigint, to: bigint) => { method: string; params: unknown[] }, from: bigint, to: bigint): Promise<{ logs: Log[] } | { error: string }> {
-  const logs: Log[] = []; let queue: [bigint, bigint][] = [[from, to]]; let asks = 0;
+const SPLIT_CAP = /logs? count|too many logs|more than \d+ (results|logs)|query returned more than|response size|block range|range is|exceeds/i;
+/** Reads [from, to] from one reader (failing over if it drops), halving any range refused for count or range size. */
+async function splitLogs(rpc: Rpc, url: string, readers: string[], filter: (from: bigint, to: bigint) => { method: string; params: unknown[] }, from: bigint, to: bigint): Promise<{ logs: Log[] } | { error: string }> {
+  const logs: Log[] = []; let queue: [bigint, bigint][] = [[from, to]]; let asks = 0; let currentUrl = url;
   while (queue.length) {
     const wave = queue.slice(0, 3); queue = queue.slice(3);
     asks += wave.length;
     if (asks > LEDGER_LIMITS.maxSplitReads) return { error: `The transfer history needed more than ${LEDGER_LIMITS.maxSplitReads} log reads (the reader limits each answer to 10,000 transfers and slows down bursts).` };
-    const ask = () => rpc.batch<Log[]>(wave.map(([a, b]) => filter(a, b)), [url]).catch((error: Error) => error);
-    let answers = await ask(); if (answers instanceof Error) answers = await ask();
+    const ask = (target: string) => rpc.batch<Log[]>(wave.map(([a, b]) => filter(a, b)), [target]).catch((error: Error) => error);
+    let answers = await ask(currentUrl); if (answers instanceof Error) answers = await ask(currentUrl);
+    if (answers instanceof Error) {
+      const backup = rpc.orderedEndpoints(readers).find((candidate) => candidate !== currentUrl);
+      if (backup) {
+        const alt = await ask(backup);
+        if (!(alt instanceof Error)) { currentUrl = backup; answers = alt; }
+      }
+    }
     if (answers instanceof Error) return { error: `Transfer logs could not be read: ${answers.message.slice(0, 120)}` };
     const again: [bigint, bigint][] = []; let limited = false;
     answers.forEach((answer, index) => {
@@ -152,7 +160,7 @@ async function splitLogs(rpc: Rpc, url: string, filter: (from: bigint, to: bigin
       if (answer.ok) { logs.push(...answer.value); return; }
       // The public reader rate-limits bursts: the same range is asked again after a pause.
       if (/rate limit|too many requests|429/i.test(answer.error)) { limited = true; again.push([a, b]); return; }
-      if (b > a && COUNT_CAP.test(answer.error)) { const mid = a + (b - a) / BigInt(2); again.push([a, mid], [mid + BigInt(1), b]); return; }
+      if (b > a && SPLIT_CAP.test(answer.error)) { const mid = a + (b - a) / BigInt(2); again.push([a, mid], [mid + BigInt(1), b]); return; }
       again.push([BigInt(-1), BigInt(-1)]);
     });
     if (again.some(([a]) => a < BigInt(0))) return { error: "Transfer logs for part of the history could not be read." };

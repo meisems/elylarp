@@ -12,7 +12,9 @@
   "assets": { "directory": "./public" },
   "vars": {
     // Set to the custom domain once the owner picks one (BRAND.domain in src/brand.ts takes precedence).
-    "ELYLARP_PUBLIC_URL": ""
+    "ELYLARP_PUBLIC_URL": "",
+    // Comma-separated Elysium (chain 99901) public RPC endpoints, tried with per-isolate failover and resting.
+    "RPC_URLS": "https://rpc.elysium.kinetiq.xyz,https://rpc.montramarkets.xyz,https://rpc.agoradex.app,https://rpc.elyscan.live,https://rpc.mesa.cx,https://rpc.betweenquotes.xyz,https://rpc.ascendlaunch.xyz,https://rpc.chainzy.io,https://rpc-live.boxa.club,https://rpc.boxa.club"
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "elylarp", "database_id": "007b936c-0a51-4cac-bce9-e5ebc33fada4", "migrations_dir": "migrations" }

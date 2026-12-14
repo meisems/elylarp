@@ -4,6 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readIntake } from "../src/check/input.ts";
+import { ELYSIUM_GENESIS, resetRpcState, Rpc } from "../src/chain/rpc.ts";
+import { networkWithRpc, parseRpcUrls, PRIMARY_NETWORK } from "../src/lib/network.ts";
 import { Store, QUOTAS, visitorKey } from "../src/store.ts";
 import type { CheckResult } from "../src/check/check-result.ts";
 import { memoryD1 } from "./d1.ts";
@@ -117,4 +119,69 @@ test("home page and theme assets: boot overlay, dual theme marks, SVG favicons, 
 
   const docsHtml = await (await get("/docs")).text();
   assert.doesNotMatch(docsHtml, /id="ely-boot"/);
+});
+
+test("network config: includes all 10 Elysium RPCs and parses RPC_URLS overrides", () => {
+  assert.equal(PRIMARY_NETWORK.publicRpcUrls.length, 10);
+  assert.ok(PRIMARY_NETWORK.publicRpcUrls.includes("https://rpc.elysium.kinetiq.xyz"));
+  assert.ok(PRIMARY_NETWORK.publicRpcUrls.includes("https://rpc.montramarkets.xyz"));
+  assert.ok(PRIMARY_NETWORK.publicRpcUrls.includes("https://rpc.agoradex.app"));
+  assert.ok(PRIMARY_NETWORK.publicRpcUrls.includes("https://rpc.betweenquotes.xyz"));
+  assert.ok(PRIMARY_NETWORK.publicRpcUrls.includes("https://rpc.ascendlaunch.xyz"));
+  assert.ok(PRIMARY_NETWORK.publicRpcUrls.includes("https://rpc.chainzy.io"));
+  assert.deepEqual(
+    parseRpcUrls(" https://rpc.a.test , http://insecure.test , https://rpc.b.test , https://rpc.a.test "),
+    ["https://rpc.a.test", "https://rpc.b.test"],
+  );
+  const custom = networkWithRpc("https://rpc.custom.test,https://rpc.boxa.club");
+  assert.deepEqual(custom.publicRpcUrls, ["https://rpc.custom.test", "https://rpc.boxa.club"]);
+  assert.equal(custom.postedViewRpc, "https://rpc.boxa.club");
+  assert.equal(networkWithRpc("https://rpc.custom.test").postedViewRpc, undefined);
+});
+
+test("rpc failover: verifies chain/genesis, rests rate-limited nodes, and avoids pruned nodes on archive reads", async () => {
+  resetRpcState();
+  try {
+    const calls: string[] = [];
+    const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      const reqs = JSON.parse(String(init?.body ?? "[]")) as { id: number; method: string; params: unknown[] }[];
+      const reply = (items: unknown[]) => new Response(JSON.stringify(items), { status: 200, headers: { "content-type": "application/json" } });
+      if (reqs[0]?.method === "eth_chainId") {
+        if (url === "https://wrong.test") return reply([{ id: 0, result: "0x1" }, { id: 1, result: { hash: ELYSIUM_GENESIS } }]);
+        return reply([{ id: 0, result: "0x1863d" }, { id: 1, result: { hash: ELYSIUM_GENESIS } }]);
+      }
+      if (url === "https://limited.test") return reply(reqs.map((r) => ({ id: r.id, error: { code: -32005, message: "Rate Limit Exceeded" } })));
+      if (url === "https://pruned.test") {
+        const isHist = reqs.some((r) => r.method === "eth_getCode" && r.params[1] === "0x100");
+        if (isHist) return reply(reqs.map((r) => ({ id: r.id, error: { code: -32000, message: "missing trie node" } })));
+        return reply(reqs.map((r) => ({ id: r.id, result: "0x6000" })));
+      }
+      return reply(reqs.map((r) => ({ id: r.id, result: "0x1234" })));
+    }) as typeof fetch;
+
+    const net = { ...PRIMARY_NETWORK, publicRpcUrls: ["https://wrong.test", "https://limited.test", "https://pruned.test", "https://archive.test"] };
+    const rpc = Rpc.for(net, mockFetch);
+
+    // 1. Latest call skips wrong.test (wrong chain), skips limited.test (rate limit), succeeds on pruned.test
+    const latest = await rpc.call<string>("eth_getCode", ["0x0000000000000000000000000000000000000001", "latest"]);
+    assert.equal(latest, "0x6000");
+
+    // 2. Historical hex block call auto-detects archive need; pruned.test fails with missing trie node -> fails over to archive.test
+    calls.length = 0;
+    const hist1 = await rpc.call<string>("eth_getCode", ["0x0000000000000000000000000000000000000001", "0x100"]);
+    assert.equal(hist1, "0x1234");
+    assert.ok(!calls.includes("https://wrong.test"), "wrong-chain RPC is skipped");
+    assert.ok(!calls.includes("https://limited.test"), "rested rate-limited RPC is skipped");
+    assert.ok(calls.includes("https://pruned.test") && calls.includes("https://archive.test"));
+
+    // 3. Subsequent historical call goes straight to archive.test (skipping pruned.test)
+    calls.length = 0;
+    const hist2 = await rpc.call<string>("eth_getBalance", ["0x0000000000000000000000000000000000000001", "0x100"]);
+    assert.equal(hist2, "0x1234");
+    assert.deepEqual(calls, ["https://archive.test"]);
+  } finally {
+    resetRpcState();
+  }
 });
