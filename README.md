@@ -66,5 +66,5 @@ group, and an optional token contract. Nothing is linked while they are unset.
 
 ## Credits
 
-The hero background is an AI render (Google Gemini, Nano Banana, 14 Dec 2026), not human-made art.
+The logo and the hero background are AI renders (Google Gemini, Nano Banana, 14 Dec 2026), not human-made art.
 Market data: GeckoTerminal public API. Chain data: Elysium public RPCs (Kinetiq, elyscan, agoradex, boxa).

@@ -16,7 +16,8 @@ the larpsium checkout was not touched) and LarpCheck's mechanism (not its wordin
 - **~95% (14 Dec):** Gemini hero background (D:\\Downloads\\GEMINI PHOTOS\\elylarp-touchstone-bg.jpeg; WebP 768/1344 in public/img);
   17 tests pass (11 rule tests carried over, 6 ElyLarp tests); live $LEASH check end to end on wrangler dev: 48,296
   transfers replayed, 1,394 holders, balances reconcile with totalSupply, 12/12 balanceOf match, report rendered.
-  Checked at 320–1920 px, light and dark: no horizontal scroll. README with dashboard deploy steps written.
+  Logo: Gemini render (GEMINI PHOTOS\\elylarp-logo.jpeg), white cut out by edge flood fill; 96/192 px WebP mark,
+  32 px favicon, 180 px touch icon. Checked at 320–1920 px, light and dark: no horizontal scroll. README with dashboard deploy steps written.
 
 ## Decisions (and why)
 

@@ -22,8 +22,7 @@ a{color:inherit;text-decoration-thickness:1px;text-underline-offset:.18em}a:hove
 .skip{position:absolute;left:.75rem;top:-4rem;z-index:9;background:var(--ink);color:var(--paper);padding:.6rem .9rem;border-radius:6px}.skip:focus{top:.75rem}
 h1,h2,h3{font-family:var(--serif);font-weight:600;line-height:1.15;letter-spacing:-.01em;margin:0}
 code,.mono{font-family:var(--mono);font-size:.92em}
-.mark-slab{fill:var(--stone);stroke:var(--ink);stroke-width:1.2}.mark-streak{fill:none;stroke:var(--s-gold);stroke-width:3.2;stroke-linecap:round}.mark-grain{stroke:var(--stone-dim);stroke-width:1.2;stroke-linecap:round;opacity:.7}
-:root[data-theme="dark"] .mark-slab{stroke:var(--line)}
+.mark{display:inline-block;flex:none;vertical-align:middle;object-fit:contain}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* header */
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:1rem;max-width:var(--w);width:100%;margin:0 auto;padding:.7rem var(--pad);background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}

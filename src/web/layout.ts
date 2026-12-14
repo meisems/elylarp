@@ -5,12 +5,14 @@
 import { BRAND } from "../brand.ts";
 import { assetPath } from "./assets.ts";
 import { esc } from "./format.ts";
+import { MARK } from "./images.ts";
 
 /** Runs before first paint: the saved theme, else the system's. Its SHA-256 is in the CSP (index.ts). */
 export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("ely-theme");var d=t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches;var e=document.documentElement;e.dataset.theme=d?"dark":"light";e.classList.add("js")}catch(_){document.documentElement.dataset.theme="light"}})();`;
 
 export function mark(size = 30, label: string | null = BRAND.name): string {
-  return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 32 32" ${label ? `role="img" aria-label="${esc(label)}"` : `aria-hidden="true"`}><rect class="mark-slab" x="3.5" y="7.5" width="25" height="17" rx="4.5" transform="rotate(-9 16 16)"/><path class="mark-streak" d="M8.6 19.6c2.4-.9 5.1-2.4 7.6-3.4 2.1-.9 4.3-1.9 6.9-3.1"/><path class="mark-grain" d="M7.2 14.2l2.3-.6M21.6 20.4l2.6-.7"/></svg>`;
+  // Rendered at 1x/2x from 96/192 px WebP (the 96 covers 3x of the 30 px header size).
+  return `<img class="mark" src="${size > 48 ? MARK.x2 : MARK.x1}" srcset="${MARK.x1} 96w, ${MARK.x2} 192w" sizes="${size}px" width="${size}" height="${size}" alt="${label ? esc(label) : ""}" decoding="async">`;
 }
 
 /** The theme control: a slab that turns over (bone face / basalt face). */
@@ -27,7 +29,7 @@ export function page(o: PageOptions): string {
 <title>${esc(title)}</title><meta name="description" content="${esc(description)}">${o.noindex ? `<meta name="robots" content="noindex">` : ""}
 <meta name="theme-color" content="#f2eee6" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#121418" media="(prefers-color-scheme: dark)">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:type" content="website">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="${assetPath("site.css")}">
+<link rel="icon" href="${MARK.favicon}" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="${MARK.touch}"><link rel="stylesheet" href="${assetPath("site.css")}">
 <script>${THEME_SCRIPT}</script><script src="${assetPath("app.js")}" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="top"><a class="brand" href="/" aria-label="${BRAND.name} home">${mark(30, null)}<span class="word"><i>Ely</i>Larp</span></a>
@@ -37,4 +39,3 @@ export function page(o: PageOptions): string {
 </body></html>`;
 }
 
-export const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3.5" y="7.5" width="25" height="17" rx="4.5" transform="rotate(-9 16 16)" fill="#1f2228"/><path d="M8.6 19.6c2.4-.9 5.1-2.4 7.6-3.4 2.1-.9 4.3-1.9 6.9-3.1" fill="none" stroke="#e0b450" stroke-width="3.2" stroke-linecap="round"/></svg>`;
