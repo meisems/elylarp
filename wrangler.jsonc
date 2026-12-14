@@ -1,0 +1,22 @@
+// ElyLarp Worker. Non-secret settings only. Secrets are set on the Worker (dashboard → Settings → Variables and
+// Secrets), never here: ELYLARP_HASH_SALT (recommended), ELYLARP_TELEGRAM_TOKEN and ELYLARP_TELEGRAM_SECRET (bot only).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "elylarp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // Hashed images (public/img) and their cache headers (public/_headers), served before the Worker.
+  "assets": { "directory": "./public" },
+  "vars": {
+    // Set to the custom domain once the owner picks one (BRAND.domain in src/brand.ts takes precedence).
+    "ELYLARP_PUBLIC_URL": ""
+  },
+  "d1_databases": [
+    // PLACEHOLDER id: replace with the id of the D1 database "elylarp" once the owner creates it (see README).
+    { "binding": "DB", "database_name": "elylarp", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ]
+  // No "triggers": ElyLarp has no cron. No Durable Objects.
+}

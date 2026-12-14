@@ -1,0 +1,5 @@
+# Local development only (npm run dev). Copy to .dev.vars, which git ignores.
+ELYLARP_HASH_SALT=local-dev-salt
+# Optional, for testing the bot locally with a separate TEST bot (also set BRAND.telegramBot in src/brand.ts):
+ELYLARP_TELEGRAM_TOKEN=
+ELYLARP_TELEGRAM_SECRET=
