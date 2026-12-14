@@ -209,3 +209,68 @@ export function asText(hex: string | null | undefined): string | null {
   }
   return clean(bytes(word(hex, 0)).replace(/\u0000+$/, ""));
 }
+
+export const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
+const padWord = (n: number | bigint) => n.toString(16).padStart(64, "0");
+
+/** aggregate3((address target, bool allowFailure, bytes callData)[]) with balanceOf(holder) on `token`. */
+export function encodeBalances(token: string, holders: string[]): string {
+  const n = holders.length;
+  const TUPLE = 6 * 32;
+  let out = "0x82ad56cb" + padWord(32) + padWord(n);
+  for (let i = 0; i < n; i++) out += padWord(n * 32 + i * TUPLE);
+  const tok = token.slice(2).toLowerCase().padStart(64, "0");
+  for (const h of holders) {
+    const call = "70a08231" + h.slice(2).toLowerCase().padStart(64, "0");
+    out += tok + padWord(1) + padWord(96) + padWord(36) + call.padEnd(128, "0");
+  }
+  return out;
+}
+
+/** Decodes aggregate3's (bool success, bytes returnData)[] into balances; a failed or short answer becomes null. */
+export function decodeBalances(data: string, expected: number): (bigint | null)[] {
+  const d = data.startsWith("0x") ? data.slice(2) : data;
+  const at = (byte: number): bigint => {
+    const w = d.slice(byte * 2, byte * 2 + 64);
+    if (w.length !== 64) throw new Error("Short multicall answer");
+    return BigInt(`0x${w}`);
+  };
+  const arr = Number(at(0));
+  const n = Number(at(arr));
+  if (n !== expected) throw new Error("Multicall answered a different number of calls");
+  const base = arr + 32;
+  const out: (bigint | null)[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = base + Number(at(base + i * 32));
+    const ok = at(t) === BigInt(1);
+    const off = t + Number(at(t + 32));
+    const len = Number(at(off));
+    out.push(ok && len >= 32 ? at(off + 32) : null);
+  }
+  return out;
+}
+
+/** Reads balances of many holders at one block in a single eth_call via Multicall3 (chunks of 150). */
+export async function balancesOf(rpc: Rpc, token: string, holders: string[], block: bigint | "latest" = "latest", endpoints?: string[]): Promise<Map<string, bigint | null>> {
+  const out = new Map<string, bigint | null>();
+  if (!holders.length) return out;
+  const tag = block === "latest" ? "latest" : hexBlock(block);
+  const parts: string[][] = [];
+  for (let i = 0; i < holders.length; i += 150) parts.push(holders.slice(i, i + 150));
+  const answers = await rpc.batch<string>(
+    parts.map((p) => ({ method: "eth_call", params: [{ to: MULTICALL3, data: encodeBalances(token, p) }, tag] })),
+    endpoints,
+    { archive: block !== "latest" },
+  );
+  parts.forEach((p, i) => {
+    const a = answers[i];
+    let values: (bigint | null)[];
+    try {
+      values = a.ok && typeof a.value === "string" && a.value.length > 2 ? decodeBalances(a.value, p.length) : p.map(() => null);
+    } catch {
+      values = p.map(() => null);
+    }
+    p.forEach((h, j) => out.set(h, values[j]));
+  });
+  return out;
+}

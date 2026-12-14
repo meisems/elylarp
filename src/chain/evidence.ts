@@ -10,7 +10,8 @@
 import { KNOWN_SPENDERS } from "../lib/approvals.ts";
 import type { Location } from "../lib/locate.ts";
 import { SCANNED_NETWORKS, type NetworkRecord } from "../lib/network.ts";
-import { asAddress, asText, asUint, hexBlock, Rpc, type RpcResult } from "./rpc.ts";
+import { elysiumHolders } from "./elysium-api.ts";
+import { asAddress, asText, asUint, balancesOf, hexBlock, Rpc, type RpcResult } from "./rpc.ts";
 import { ADMIN_SELECTORS, scanBytecode, type AdminSelector } from "./selectors.ts";
 import { readLaunchRecord, type LaunchRecord } from "./launch.ts";
 import { buildEdges, clusterize, launchBundle, LINK_LIMITS, traceFunding, type Funding, type LaunchBuy, type LaunchBundle, type LinkEdge, type WalletCluster, type WalletTransfer } from "./links.ts";
@@ -39,6 +40,8 @@ export interface Checkpoint { block: string; hash: string; basis: "posted" | "he
 export interface HolderRow { address: string; balance: string; kind: "eoa" | "contract" | "unknown"; label: string | null; infrastructure: boolean; /** The block it first received this token, and who sent it tokens (at most 40). */ firstBlock?: string; senders?: string[] }
 export interface Ledger {
   status: "complete" | "incomplete"; reason: string | null; toBlock: string; transfers: number; holderCount: number;
+  /** "replay" when every Transfer log was replayed; "indexed-verified" when top wallets came from an index and were verified on chain. */
+  source?: "replay" | "indexed-verified"; indexSource?: string; fallbackNote?: string;
   supply: string | null; supplyMatches: boolean | null; holders: HolderRow[];
   balanceChecks: { attempted: number; verified: number; unavailable: number }; firstMint: { block: string; to: string; tx?: string } | null;
   /** Raw material for wallet links: token moves between the kept holders, and launch-window receipts with balances now. */
@@ -127,7 +130,7 @@ export async function findDeployBlock(rpc: Rpc, readers: string[], address: stri
 
 type Log = { blockNumber?: string; logIndex?: string; transactionHash?: string; topics?: string[]; data?: string; removed?: boolean };
 /** Every Transfer log of the token up to the checkpoint: one full-range read, else batched range chunks from deploy block. */
-async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, toBlock: bigint): Promise<{ logs: Log[] } | { error: string }> {
+async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, toBlock: bigint): Promise<{ logs: Log[] } | { error: string; deployedBlock?: bigint | null }> {
   const readers = network.publicRpcUrls.filter((url) => url !== network.postedViewRpc);
   const filter = (from: bigint, to: bigint) => ({ method: "eth_getLogs", params: [{ address, topics: [TRANSFER], fromBlock: hexBlock(from), toBlock: hexBlock(to) }] });
   // Readers differ on long ranges and it changes: ask each in turn for the whole history. One that refuses only because
@@ -153,14 +156,14 @@ async function transferLogs(rpc: Rpc, network: NetworkRecord, address: string, t
   const span = BigInt(network.logRangeBlocks);
   const chunks: [bigint, bigint][] = [];
   for (let from = startBlock; from <= toBlock; from += span) chunks.push([from, from + span - BigInt(1) < toBlock ? from + span - BigInt(1) : toBlock]);
-  if (chunks.length > LEDGER_LIMITS.maxChunks) return { error: `No reader returned the whole transfer history (last answer: ${last.slice(0, 120)}), and reading from block ${startBlock} in ${network.logRangeBlocks}-block pieces would take ${chunks.length} reads, over the ${LEDGER_LIMITS.maxChunks} one check may make.` };
+  if (chunks.length > LEDGER_LIMITS.maxChunks) return { error: `No reader returned the whole transfer history (last answer: ${last.slice(0, 120)}), and reading from block ${startBlock} in ${network.logRangeBlocks}-block pieces would take ${chunks.length} reads, over the ${LEDGER_LIMITS.maxChunks} one check may make.`, deployedBlock: deployed };
   const logs: Log[] = [];
   for (let index = 0; index < chunks.length; index += LEDGER_LIMITS.chunksPerBatch) {
     const answers = await rpc.batch<Log[]>(chunks.slice(index, index + LEDGER_LIMITS.chunksPerBatch).map(([from, to]) => filter(from, to)), readers);
     const failed = answers.findIndex((item) => !item.ok);
-    if (failed >= 0) return { error: `Transfer logs for blocks ${chunks[index + failed][0]}–${chunks[index + failed][1]} could not be read.` };
+    if (failed >= 0) return { error: `Transfer logs for blocks ${chunks[index + failed][0]}–${chunks[index + failed][1]} could not be read.`, deployedBlock: deployed };
     for (const answer of answers) if (answer.ok) logs.push(...answer.value);
-    if (logs.length > LEDGER_LIMITS.maxEvents) return { error: `Over ${LEDGER_LIMITS.maxEvents.toLocaleString("en-US")} transfers: too many for one check.` };
+    if (logs.length > LEDGER_LIMITS.maxEvents) return { error: `Over ${LEDGER_LIMITS.maxEvents.toLocaleString("en-US")} transfers: too many for one check.`, deployedBlock: deployed };
   }
   return { logs };
 }
@@ -201,11 +204,108 @@ async function splitLogs(rpc: Rpc, url: string, readers: string[], filter: (from
   return { logs };
 }
 
-async function readLedger(rpc: Rpc, network: NetworkRecord, address: string, checkpoint: Checkpoint, supply: bigint | null): Promise<Ledger> {
+/** Identifies liquidity pools (token0/token1) and shared V4 pool managers among unidentified contracts. */
+async function probeContracts(rpc: Rpc, address: string, block: string, holders: string[], kinds: Map<string, "eoa" | "contract" | "unknown">, endpoints?: string[]) {
+  const pools = new Set<string>(); const managers = new Set<string>();
+  const contracts = holders.filter((holder) => kinds.get(holder) === "contract" && !knownLabel(holder));
+  if (!contracts.length) return { pools, managers };
+  const probes = await rpc.batch<string>(contracts.flatMap((holder) => [{ method: "eth_call", params: [{ to: holder, data: CALL.token0 }, block] }, { method: "eth_call", params: [{ to: holder, data: CALL.token1 }, block] }]), endpoints).catch(() => null);
+  contracts.forEach((holder, index) => { const pair = [asAddress(ok(probes?.[index * 2])), asAddress(ok(probes?.[index * 2 + 1]))]; if (pair.includes(address)) pools.add(holder); });
+  const rest = contracts.filter((holder) => !pools.has(holder));
+  if (rest.length) {
+    const v4 = await rpc.batch<string>(rest.flatMap((holder) => [{ method: "eth_call", params: [{ to: holder, data: `${CALL.extsload}${"0".repeat(64)}` }, block] }, { method: "eth_call", params: [{ to: holder, data: CALL.protocolFeeController }, block] }]), endpoints).catch(() => null);
+    rest.forEach((holder, index) => { const slot = ok(v4?.[index * 2]); const controller = ok(v4?.[index * 2 + 1]); if (typeof slot === "string" && slot.length === 66 && asAddress(controller) !== null) managers.add(holder); });
+  }
+  return { pools, managers };
+}
+
+async function probeTopHolders(rpc: Rpc, address: string, block: string, holders: string[], endpoints?: string[]) {
+  const kinds = new Map<string, "eoa" | "contract" | "unknown">();
+  if (!holders.length) return { kinds, pools: new Set<string>(), managers: new Set<string>() };
+  const codes = await rpc.batch<string>(holders.map((holder) => ({ method: "eth_getCode", params: [holder, block] })), endpoints).catch(() => null);
+  holders.forEach((holder, index) => {
+    const code = ok(codes?.[index]);
+    kinds.set(holder, code === null ? "unknown" : code === "0x" ? "eoa" : "contract");
+  });
+  return { kinds, ...(await probeContracts(rpc, address, block, holders, kinds, endpoints)) };
+}
+
+/** OGsium-style fallback: indexed top wallets from AgoraDEX/Montra, verified on chain at the checkpoint via Multicall3. */
+async function readIndexedLedger(
+  rpc: Rpc, network: NetworkRecord, address: string, checkpoint: Checkpoint, supply: bigint | null,
+  fallbackReason: string, deployedBlock: bigint | null | undefined, fetcher?: typeof fetch,
+): Promise<Ledger | null> {
+  const idx = await elysiumHolders(address, fetcher).catch(() => null);
+  if (!idx || !idx.wallets.length) return null;
+  const readers = network.publicRpcUrls.filter((url) => url !== network.postedViewRpc);
+  const blockNum = BigInt(checkpoint.block);
+  const block = hexBlock(blockNum);
+  const allWallets = [...new Set([...idx.wallets, ZERO, DEAD])];
+
+  let balMap = await balancesOf(rpc, address, allWallets, blockNum, readers).catch(() => new Map<string, bigint | null>());
+  if ([...balMap.values()].every((v) => v === null)) {
+    const sample = allWallets.slice(0, LEDGER_LIMITS.topKept);
+    const direct = await rpc.batch<string>(sample.map((h) => ({ method: "eth_call", params: [{ to: address, data: CALL.balanceOf + h.slice(2).padStart(64, "0") }, block] })), readers).catch(() => null);
+    balMap = new Map<string, bigint | null>();
+    sample.forEach((h, i) => balMap.set(h, asUint(ok(direct?.[i]))));
+  }
+  const checkedPairs = [...balMap.entries()].filter(([, v]) => v !== null) as [string, bigint][];
+  if (!checkedPairs.length) return null;
+
+  const positive = checkedPairs.filter(([, v]) => v > BigInt(0)).sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : a[0] < b[0] ? -1 : 1));
+  if (!positive.length) return null;
+
+  const top = positive.slice(0, LEDGER_LIMITS.topKept);
+  const checked = top.slice(0, LEDGER_LIMITS.topChecked);
+  const { kinds, pools, managers } = await probeTopHolders(rpc, address, block, checked.map(([h]) => h), readers);
+  const idxPools = new Set(idx.pools);
+  const idxContracts = new Set(idx.contracts);
+  const labelOf = (holder: string) => knownLabel(holder) ?? (pools.has(holder) || idxPools.has(holder) ? "Liquidity pool" : managers.has(holder) ? "V4 pool manager (shared)" : null);
+
+  let firstMint: Ledger["firstMint"] = null;
+  if (deployedBlock !== null && deployedBlock !== undefined) {
+    const windowEnd = deployedBlock + BigInt(9999) < blockNum ? deployedBlock + BigInt(9999) : blockNum;
+    const mintLogs = await rpc.call<Log[]>("eth_getLogs", [{ address, topics: [TRANSFER, `0x${"0".repeat(64)}`], fromBlock: hexBlock(deployedBlock), toBlock: hexBlock(windowEnd) }], readers).catch(() => null);
+    const first = Array.isArray(mintLogs) ? mintLogs.find((l) => !l.removed && asAddress(l.topics?.[2])) : undefined;
+    if (first) firstMint = { block: BigInt(first.blockNumber ?? "0x0").toString(), to: asAddress(first.topics?.[2])!, tx: first.transactionHash };
+  }
+
+  const holders: HolderRow[] = top.map(([holder, balance]) => {
+    const label = labelOf(holder);
+    const kind = kinds.get(holder) ?? (idxContracts.has(holder) ? "contract" : "unknown");
+    return {
+      address: holder, balance: balance.toString(), kind,
+      label: label ?? (kind === "contract" ? "Contract (unidentified)" : null),
+      infrastructure: Boolean(label),
+    };
+  });
+
+  return {
+    status: "complete",
+    reason: null,
+    source: "indexed-verified",
+    indexSource: idx.source,
+    fallbackNote: fallbackReason,
+    toBlock: checkpoint.block,
+    transfers: 0,
+    holderCount: idx.count ?? positive.length,
+    supply: supply?.toString() ?? null,
+    supplyMatches: null,
+    holders,
+    balanceChecks: { attempted: checked.length, verified: checked.length, unavailable: 0 },
+    firstMint,
+    mapped: positive.slice(0, LEDGER_LIMITS.mapped).map(([holder, balance]) => ({ address: holder, balance, infrastructure: Boolean(labelOf(holder)) })),
+  };
+}
+
+async function readLedger(rpc: Rpc, network: NetworkRecord, address: string, checkpoint: Checkpoint, supply: bigint | null, fetcher?: typeof fetch): Promise<Ledger> {
   const block = hexBlock(BigInt(checkpoint.block));
   const empty = (reason: string): Ledger => ({ status: "incomplete", reason, toBlock: checkpoint.block, transfers: 0, holderCount: 0, supply: supply?.toString() ?? null, supplyMatches: null, holders: [], balanceChecks: { attempted: 0, verified: 0, unavailable: 0 }, firstMint: null });
   const read = await transferLogs(rpc, network, address, BigInt(checkpoint.block));
-  if ("error" in read) return empty(read.error);
+  if ("error" in read) {
+    const indexed = await readIndexedLedger(rpc, network, address, checkpoint, supply, read.error, read.deployedBlock, fetcher).catch(() => null);
+    return indexed ?? empty(read.error);
+  }
   const seen = new Set<string>(); const balances = new Map<string, bigint>(); let firstMint: Ledger["firstMint"] = null; let transfers = 0; let malformed = 0;
   const ordered = read.logs.filter((log) => !log.removed).sort((a, b) => Number(BigInt(a.blockNumber ?? "0x0") - BigInt(b.blockNumber ?? "0x0")) || Number(BigInt(a.logIndex ?? "0x0") - BigInt(b.logIndex ?? "0x0")));
   for (const log of ordered) {
@@ -252,17 +352,7 @@ async function readLedger(rpc: Rpc, network: NetworkRecord, address: string, che
     kinds.set(holder, code === null ? "unknown" : code === "0x" ? "eoa" : "contract");
   });
   // Contracts among the largest holders that answer token0()/token1() with this token are liquidity pools.
-  const contracts = checked.map(([holder]) => holder).filter((holder) => kinds.get(holder) === "contract" && !knownLabel(holder));
-  const pools = new Set<string>(); const managers = new Set<string>();
-  if (contracts.length) {
-    const probes = await rpc.batch<string>(contracts.flatMap((holder) => [{ method: "eth_call", params: [{ to: holder, data: CALL.token0 }, block] }, { method: "eth_call", params: [{ to: holder, data: CALL.token1 }, block] }])).catch(() => null);
-    contracts.forEach((holder, index) => { const pair = [asAddress(ok(probes?.[index * 2])), asAddress(ok(probes?.[index * 2 + 1]))]; if (pair.includes(address)) pools.add(holder); });
-    const rest = contracts.filter((holder) => !pools.has(holder));
-    if (rest.length) {
-      const v4 = await rpc.batch<string>(rest.flatMap((holder) => [{ method: "eth_call", params: [{ to: holder, data: `${CALL.extsload}${"0".repeat(64)}` }, block] }, { method: "eth_call", params: [{ to: holder, data: CALL.protocolFeeController }, block] }])).catch(() => null);
-      rest.forEach((holder, index) => { const slot = ok(v4?.[index * 2]); const controller = ok(v4?.[index * 2 + 1]); if (typeof slot === "string" && slot.length === 66 && asAddress(controller) !== null) managers.add(holder); });
-    }
-  }
+  const { pools, managers } = await probeContracts(rpc, address, block, checked.map(([holder]) => holder), kinds);
   const holders = top.map(([holder, balance]) => {
     const label = knownLabel(holder) ?? (pools.has(holder) ? "Liquidity pool" : managers.has(holder) ? "V4 pool manager (shared)" : null);
     return { address: holder, balance: balance.toString(), kind: kinds.get(holder) ?? "unknown", label: label ?? (kinds.get(holder) === "contract" ? "Contract (unidentified)" : null), infrastructure: Boolean(label), ...(received.get(holder)?.first ? { firstBlock: received.get(holder)!.first!, senders: [...received.get(holder)!.from] } : {}) };
@@ -314,7 +404,7 @@ export async function readTokenEvidence(network: NetworkRecord, address: string,
     paused: paused === null ? null : asUint(paused) === BigInt(1), selectors: found, delegatecall: scans.some((scan) => scan.delegatecall), scanned: implementation ? Boolean(implementationCode && implementationCode !== "0x") : true,
     codeBytes: (runtime.length - 2) / 2, codeHash: await sha256(runtime),
   };
-  const ledger = await readLedger(rpc, network, address, checkpoint, totalSupply);
+  const ledger = await readLedger(rpc, network, address, checkpoint, totalSupply, options.fetcher);
   const mint = ledger.firstMint;
   const launch = mint?.tx ? await readLaunchRecord(rpc, network, mint.tx, mint.block, knownLabel).catch(() => null) : null;
   // Extra context for the evidence panel. A failed read leaves it empty and nothing else depends on it.
@@ -324,7 +414,7 @@ export async function readTokenEvidence(network: NetworkRecord, address: string,
   // These are short quantities, not 32-byte words, so asUint does not apply.
   const quantity = (value: unknown) => typeof value === "string" && /^0x[0-9a-fA-F]+$/.test(value) ? BigInt(value) : null;
   const minted = quantity((ok(context?.[0]) as { timestamp?: string } | null)?.timestamp); const sent = quantity(ok(context?.[1]));
-  const links = ledger.status === "complete" ? await readLinks(rpc, ledger, BigInt(checkpoint.block), options.now).catch(() => null) : null;
+  const links = ledger.status === "complete" && ledger.source !== "indexed-verified" ? await readLinks(rpc, ledger, BigInt(checkpoint.block), options.now).catch(() => null) : null;
   return { rule: TOKEN_EVIDENCE_RULE, chainId: network.chainId!, address, observedAt: new Date((options.now ?? Date.now)()).toISOString(), checkpoint,
     identity: { name: asText(name), symbol: asText(symbol), decimals: decimalsValue !== null && decimalsValue <= BigInt(36) ? Number(decimalsValue) : null, totalSupply: totalSupply?.toString() ?? null },
     controls, ledger, launch, mintedAt: minted === null ? null : Number(minted), deployer: creator ? { address: creator, transactions: sent === null ? null : Number(sent) } : null, links, requests: rpc.requests };

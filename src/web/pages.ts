@@ -2,7 +2,7 @@
 
 import { coinStamp, CLAIM_LABEL, summarySentence, type CheckResult, type ClaimRecord } from "../check/check-result.ts";
 import { PHASES } from "../check/run.ts";
-import { GECKO, type BoardRow } from "../chain/gecko.ts";
+import type { BoardRow } from "../chain/gecko.ts";
 import type { ReportRow } from "../store.ts";
 import { ago, change, CLAIM_WORD, CONTRACT, esc, HOLDERS, pct, short, STORY, usd, utc, type Tone } from "./format.ts";
 
@@ -19,11 +19,11 @@ export function homeMain(board: BoardRow[] | null, verdicts: Map<string, ReportR
       : `<button class="btn-check" type="button" data-check="${esc(row.address)}" aria-label="Check $${esc(row.symbol)}">Check</button>`;
     const dir = row.change24 === null ? "" : row.change24 >= 0 ? "up" : "down";
     return `<li class="row">${logoImg(row.address, row.symbol)}<div class="coin"><b>$${esc(row.symbol)}</b><span>${esc(row.name)} · ${esc(row.dex)}</span></div>
-<div class="fig keep">${usd(row.priceUsd)} <span class="${dir}">${change(row.change24 === null ? null : row.change24 / 100)}</span></div><div class="fig">${usd(row.fdvUsd)}<small>fully diluted</small></div><div class="fig">${usd(row.liquidityUsd)}<small>liquidity</small></div><div class="act">${act}</div></li>`;
+<div class="fig keep">${usd(row.priceUsd)} <span class="${dir}">${change(row.change24 === null ? null : row.change24 / 100)}</span></div><div class="fig">${usd(row.fdvUsd)}<small>fully diluted</small></div><div class="fig">${row.liquidityUsd !== null ? `${usd(row.liquidityUsd)}<small>liquidity</small>` : `${usd(row.volume24Usd)}<small>24 h vol</small>`}</div><div class="act">${act}</div></li>`;
   }).join("");
-  const boardHtml = board === null ? `<p class="empty">GeckoTerminal did not answer, so the board is empty for now. Checks still work: paste a coin above.</p>`
-    : !board.length ? `<p class="empty">GeckoTerminal lists no trending Elysium pools right now.</p>`
-    : `<ul class="board"><li class="row row-head" aria-hidden="true"><span></span><span>Coin</span><span class="fig">Price · 24h</span><span class="fig">Value</span><span class="fig">Pool</span><span class="fig">ElyLarp</span></li>${rows}</ul>`;
+  const boardHtml = board === null ? `<p class="empty">Market feeds did not answer, so the board is empty for now. Checks still work: paste a coin above.</p>`
+    : !board.length ? `<p class="empty">No trending Elysium coins listed right now.</p>`
+    : `<ul class="board"><li class="row row-head" aria-hidden="true"><span></span><span>Coin</span><span class="fig">Price · 24h</span><span class="fig">Value</span><span class="fig">Pool / Vol</span><span class="fig">ElyLarp</span></li>${rows}</ul>`;
   const recentHtml = recent.length ? `<ul class="recent">${recent.map((r) => `<li>${chip(`$${(r.symbol ?? short(r.address)).replace(/^\$+/, "")} · ${STORY[r.story as keyof typeof STORY]?.word ?? "Checked"}`, STORY[r.story as keyof typeof STORY]?.tone ?? "none", `/r/${r.id}`, `Checked ${ago(r.created_at, now)}`)}</li>`).join("")}</ul>` : `<p class="empty">Nothing checked yet. The first check you run shows up here.</p>`;
   return `<section class="lead" aria-labelledby="h">
 <div><h1 id="h">Is this Elysium coin’s story <em>real</em>?</h1>
@@ -35,7 +35,7 @@ export function homeMain(board: BoardRow[] | null, verdicts: Map<string, ReportR
 <p class="note" data-note hidden role="status"></p>
 <div class="run" data-run aria-live="polite"><div class="run-head"><span>The check</span><span data-status>Ready</span></div><ol class="steps">${steps}</ol><ol class="log" aria-label="What the check read"></ol><div class="run-actions"></div></div>
 </div></section>
-<section class="sec" id="board" aria-labelledby="hb"><div class="sec-head"><h2 id="hb">On Elysium now</h2><p>Trending pools from <a href="${GECKO.site}" rel="noopener">GeckoTerminal</a>, refreshed every 3 minutes. Chips are ElyLarp’s latest check.</p></div>${boardHtml}</section>
+<section class="sec" id="board" aria-labelledby="hb"><div class="sec-head"><h2 id="hb">On Elysium now</h2><p>Trending coins on Elysium, refreshed every 3 minutes. Chips are ElyLarp’s latest check.</p></div>${boardHtml}</section>
 <section class="sec" aria-labelledby="hr"><div class="sec-head"><h2 id="hr">Recently checked</h2><p>Kept 30 days. Checks with your own claim or links stay off this list.</p></div>${recentHtml}</section>`;
 }
 
@@ -59,7 +59,7 @@ export function reportMain(id: string, row: ReportRow, r: CheckResult, explorer:
   const excluded = d.excluded.length ? `<p class="src">Left out of shares (not a person’s wallet): ${d.excluded.map((e) => `${esc(e.label)} ${pct(e.shareBps)}`).join(" · ")}.</p>` : "";
   const c = r.controls;
   const marketHtml = m ? `<div class="market"><div><b>${usd(m.priceUsd)}</b><span>price</span></div><div><b class="${(m.change.h24 ?? 0) >= 0 ? "up" : "down"}">${change(m.change.h24)}</b><span>24 hours</span></div><div><b>${usd(m.fdvUsd)}</b><span>fully diluted (supply read on chain)</span></div><div><b>${usd(m.liquidityUsd)}</b><span>liquidity</span></div><div><b>${usd(m.volume24Usd)}</b><span>volume, 24 h</span></div><div><b>${m.buys24 ?? "—"} / ${m.sells24 ?? "—"}</b><span>buys / sells, 24 h</span></div></div>
-<p class="src">GeckoTerminal’s figures at ${utc(m.observedAt)}, from <a href="${esc(m.url)}" rel="noopener">its top pool</a>${m.pools.length > 1 ? ` (of ${m.pools.length} listed)` : ""}. Market figures never change a verdict.</p>` : `<p class="empty">${esc(r.market.reason ?? "No market figures.")}</p>`;
+<p class="src">${esc(m.source)}’s figures at ${utc(m.observedAt)}, from ${m.pools.length ? `<a href="${esc(m.url)}" rel="noopener">its top pool</a>${m.pools.length > 1 ? ` (of ${m.pools.length} listed)` : ""}` : `<a href="${esc(m.url)}" rel="noopener">${esc(m.source)}</a>`}. Market figures never change a verdict.</p>` : `<p class="empty">${esc(r.market.reason ?? "No market figures.")}</p>`;
   const sources = r.narrative.sources.map((s) => `<li>${s.status === "captured" ? "Read" : "Not read"}: <a href="${esc(s.url)}" rel="noopener nofollow">${esc((s.title ?? s.url).slice(0, 110))}</a>${s.status !== "captured" && s.error ? ` — ${esc(s.error)}` : ""}${s.sha256 ? ` <small>sha256 ${esc(s.sha256.slice(0, 12))}…</small>` : ""}</li>`).join("");
   const story2 = r.story;
   return `<section class="slip" aria-labelledby="h">${logoImg(t.address, sym, "logo", 58)}<div><h1 id="h">$${esc(sym || "?")} <span>${esc(t.name ?? "")}</span></h1></div>
@@ -68,7 +68,7 @@ export function reportMain(id: string, row: ReportRow, r: CheckResult, explorer:
 <section class="v" aria-labelledby="vs"><h2 id="vs">Story</h2><p class="say">${streak(story.tone, 44)}${esc(story.word)}</p><p>${esc(story.means)}</p></section>
 <section class="v" aria-labelledby="vh"><h2 id="vh">Holders</h2><p class="say">${streak(holders.tone, 44)}${esc(holders.word)}</p><p>${d.status === "clear" || d.status === "flags" ? `${d.holderCount?.toLocaleString("en-US") ?? "?"} holders; top 10 hold ${pct(d.topTenBps ?? 0)} of circulating.` : esc(d.reason)}</p></section>
 <section class="v" aria-labelledby="vc"><h2 id="vc">Contract</h2><p class="say">${streak(contract.tone, 44)}${esc(contract.word)}</p><p>${esc(stamp.reasons.length ? stamp.reasons.join("; ") : contract.means)}</p></section>
-<section class="v" aria-labelledby="vm"><h2 id="vm">Right now</h2><p class="say">${m ? `${usd(m.priceUsd)} <small class="${(m.change.h24 ?? 0) >= 0 ? "up" : "down"}">${change(m.change.h24)}</small>` : "No market"}</p><p>${m ? `Liquidity ${usd(m.liquidityUsd)} · ${m.traders24 ?? "?"} traders in 24 h` : esc(r.market.reason ?? "")}</p></section>
+<section class="v" aria-labelledby="vm"><h2 id="vm">Right now</h2><p class="say">${m ? `${usd(m.priceUsd)} <small class="${(m.change.h24 ?? 0) >= 0 ? "up" : "down"}">${change(m.change.h24)}</small>` : "No market"}</p><p>${m ? (m.liquidityUsd !== null ? `Liquidity ${usd(m.liquidityUsd)} · ${m.traders24 ?? "?"} traders in 24 h` : `24 h vol ${usd(m.volume24Usd)}${m.buys24 !== null ? ` · ${m.buys24} buys / ${m.sells24 ?? 0} sells` : ""}`) : esc(r.market.reason ?? "")}</p></section>
 </div>
 <p class="plain">${esc(summarySentence(r))}</p>
 ${r.findings.length ? `<section class="sec" aria-labelledby="hf"><div class="sec-head"><h2 id="hf">What stood out</h2></div><ul class="flist">${r.findings.map((f) => `<li><span class="stamp" data-tone="${f.tone === "attention" ? "bad" : f.tone === "reassurance" ? "good" : "none"}">${f.tone === "attention" ? "Look" : f.tone === "reassurance" ? "Shown" : "Note"}</span><span>${esc(f.text)}</span></li>`).join("")}</ul></section>` : ""}

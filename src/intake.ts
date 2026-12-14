@@ -14,10 +14,21 @@ const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)
 
 async function byTicker(symbol: string, rest: { urls: string[]; claim: string | null; notes: string[] }, fetcher?: typeof fetch): Promise<Resolved> {
   const found = await searchTicker(symbol, fetcher);
-  if (found === null) return { type: "refuse", reason: `Looking up $${symbol} needs GeckoTerminal, which did not answer. Paste the coin's 0x address instead.` };
-  if (!found.length) return { type: "refuse", reason: `No Elysium coin with the ticker $${symbol} is listed on GeckoTerminal. Paste its 0x address instead.` };
-  if (found.length === 1) return { type: "check", input: { address: found[0].address, urls: rest.urls, claim: rest.claim }, notes: [...rest.notes, `$${symbol} was matched to ${found[0].address} on GeckoTerminal.`] };
-  return { type: "choose", text: `${found.length} Elysium coins use $${symbol}. Which one?`, options: found.slice(0, 6).map((item) => ({ label: `$${item.symbol} · ${item.name} · ${short(item.address)}${item.liquidityUsd !== null ? ` · liq ${usd(item.liquidityUsd)}` : ""}`, value: item.address })) };
+  if (found === null) return { type: "refuse", reason: `Could not look up $${symbol} right now (Elysium token directories did not answer). Paste the coin's 0x address instead.` };
+  if (!found.length) return { type: "refuse", reason: `No Elysium coin matching $${symbol} was found. Paste its 0x address instead.` };
+  const via = found[0].venue ?? "Elysium directory";
+  if (found.length === 1) return { type: "check", input: { address: found[0].address, urls: rest.urls, claim: rest.claim }, notes: [...rest.notes, `$${symbol} was matched to ${found[0].address} (${via}).`] };
+  return {
+    type: "choose",
+    text: `${found.length} Elysium coins match "${symbol}". Which one?`,
+    options: found.slice(0, 6).map((item) => {
+      const stat = item.liquidityUsd !== null ? `liq ${usd(item.liquidityUsd)}` : item.mcapUsd != null ? `mcap ${usd(item.mcapUsd)}` : null;
+      return {
+        label: [`$${item.symbol.replace(/^\$+/, "")}`, item.name, item.venue ?? null, short(item.address), stat].filter(Boolean).join(" · "),
+        value: item.address,
+      };
+    }),
+  };
 }
 
 export async function resolveText(text: string, fetcher?: typeof fetch): Promise<Resolved> {

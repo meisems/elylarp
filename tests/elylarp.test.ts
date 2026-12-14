@@ -4,9 +4,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readIntake } from "../src/check/input.ts";
+import { distributionFrom } from "../src/check/distribution.ts";
 import { networkGate, resetGateCache } from "../src/check/network-gate.ts";
-import { findDeployBlock } from "../src/chain/evidence.ts";
-import { ELYSIUM_GENESIS, resetRpcState, Rpc } from "../src/chain/rpc.ts";
+import { findDeployBlock, type TokenEvidence } from "../src/chain/evidence.ts";
+import { elysiumMarketAndInfo, resetElysiumApiMemo, searchElysiumTokens } from "../src/chain/elysium-api.ts";
+import { decodeBalances, ELYSIUM_GENESIS, encodeBalances, resetRpcState, Rpc } from "../src/chain/rpc.ts";
+import { resolveText } from "../src/intake.ts";
 import { networkWithRpc, parseRpcUrls, PRIMARY_NETWORK } from "../src/lib/network.ts";
 import { Store, QUOTAS, visitorKey } from "../src/store.ts";
 import type { CheckResult } from "../src/check/check-result.ts";
@@ -236,5 +239,107 @@ test("findDeployBlock: narrows a 24M-block span in <= 6 batched eth_getCode call
     assert.ok(batches <= 6, `expected <= 6 batches, got ${batches}`);
   } finally {
     resetRpcState();
+  }
+});
+
+test("Multicall3 encodeBalances / decodeBalances roundtrip", () => {
+  const token = "0x0d442948a8748f0296af853c85ec054d875c010f";
+  const holders = ["0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"];
+  const calldata = encodeBalances(token, holders);
+  assert.ok(calldata.startsWith("0x82ad56cb"));
+  assert.ok(calldata.includes(holders[0].slice(2)));
+  assert.ok(calldata.includes(holders[1].slice(2)));
+
+  // Encode an aggregate3 return payload: Result[] where item 0 succeeds with 500n and item 1 fails
+  const w = (n: number | bigint) => n.toString(16).padStart(64, "0");
+  // offset to array (32), length (2), elem0 offset (64), elem1 offset (192),
+  // elem0: success(1), bytes offset(64), bytes len(32), word(500)
+  // elem1: success(0), bytes offset(64), bytes len(0)
+  const payload = "0x" + w(32) + w(2) + w(64) + w(192) + w(1) + w(64) + w(32) + w(500) + w(0) + w(64) + w(0);
+  assert.deepEqual(decodeBalances(payload, 2), [BigInt(500), null]);
+});
+
+test("AgoraDEX search & resolveText('elysight'): resolves by name/ticker without GeckoTerminal", async () => {
+  resetElysiumApiMemo();
+  try {
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("geckoterminal.com")) throw new Error("GeckoTerminal unreachable");
+      if (/^https:\/\/www\.agoradex\.app\/api\/tokens\?q=elysight/i.test(url)) {
+        return new Response(JSON.stringify({
+          hypeUsd: 60,
+          kntqHype: 0.003,
+          tokens: [
+            { address: "0x7c13b5542fef19b69301d88b53ace5fdea9bea31", name: "Elysight", symbol: "ELYSIGHT", launchpad: "kleos", base: "HYPE", stats: { mcap: 40 } },
+            { address: "0x6f2e13074f8289473fa2108f2ed4d4bfd347b6d3", name: "elysight.app", symbol: "ELYS", launchpad: "boxa", base: "HYPE", stats: { mcap: 60 } },
+          ],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const direct = await searchElysiumTokens("elysight", mockFetch);
+    assert.ok(direct && direct.length === 2);
+    assert.equal(direct[0].symbol, "ELYSIGHT");
+    assert.equal(direct[0].mcapUsd, 2400);
+
+    const resolved = await resolveText("elysight", mockFetch);
+    assert.equal(resolved.type, "choose");
+    if (resolved.type === "choose") {
+      assert.equal(resolved.options.length, 2);
+      assert.match(resolved.options[0].label, /\$ELYSIGHT/);
+      assert.match(resolved.options[1].label, /elysight\.app/);
+    }
+  } finally {
+    resetElysiumApiMemo();
+  }
+});
+
+test("elysiumMarketAndInfo & indexed-verified distribution: converts HYPE stats to USD and records Multicall3 coverage", async () => {
+  resetElysiumApiMemo();
+  try {
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://www.agoradex.app/api/tokens?limit=1") {
+        return new Response(JSON.stringify({ hypeUsd: 50, kntqHype: 0.002 }), { status: 200 });
+      }
+      if (url === `https://www.agoradex.app/api/tokens/${LEASH}`) {
+        return new Response(JSON.stringify({
+          base: "HYPE", name: "Leash", symbol: "LEASH", address: LEASH,
+          stats: { price: 0.00001, mcap: 100, volume: { "24h": 10 }, change: { "1h": 0.05, "6h": 0.1, "24h": -0.2 }, buys24h: 12, trades24h: 20 },
+          links: { website: "https://getleash.app", x: "https://x.com/getleash_app", telegram: "https://t.me/getleash" },
+          description: "The trust-first AI gateway.", venues: [{ label: "Uniswap v4", pool: "0xabc" }],
+        }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const info = await elysiumMarketAndInfo(LEASH, mockFetch, 1_800_000_000_000);
+    assert.ok(info?.market);
+    assert.equal(info!.market!.source, "AgoraDEX");
+    assert.equal(info!.market!.priceUsd, 0.0005);
+    assert.equal(info!.market!.volume24Usd, 500);
+    assert.equal(info!.market!.buys24, 12);
+    assert.equal(info!.market!.sells24, 8);
+    assert.equal(info!.info?.x, "https://x.com/getleash_app");
+
+    const ev: TokenEvidence = {
+      rule: "token-evidence-v2", chainId: 99901, address: LEASH, observedAt: "2026-12-14T00:00:00.000Z",
+      checkpoint: { block: "100", hash: "0x1", basis: "head-minus-64", detail: "64 below head." },
+      identity: { name: "Leash", symbol: "LEASH", decimals: 18, totalSupply: "1000" },
+      controls: { owner: "0x0000000000000000000000000000000000000000", ownerReadable: true, implementation: null, proxyKind: null, admin: null, paused: null, selectors: [], delegatecall: false, scanned: true, codeBytes: 10, codeHash: "0x1" },
+      ledger: {
+        status: "complete", reason: null, source: "indexed-verified", indexSource: "AgoraDEX", fallbackNote: "Conduit rate limit",
+        toBlock: "100", transfers: 0, holderCount: 25, supply: "1000", supplyMatches: null,
+        holders: [{ address: "0x1111111111111111111111111111111111111111", balance: "200", kind: "eoa", label: null, infrastructure: false }],
+        balanceChecks: { attempted: 1, verified: 1, unavailable: 0 }, firstMint: null,
+      },
+      requests: 3,
+    };
+    const dist = distributionFrom(ev);
+    assert.equal(dist.status, "flags");
+    assert.match(dist.coverage[0], /AgoraDEX.*Multicall3/);
+  } finally {
+    resetElysiumApiMemo();
   }
 });

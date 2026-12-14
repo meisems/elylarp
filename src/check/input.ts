@@ -28,7 +28,7 @@ const X_POST = /^https:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1
 const TRAILING = /[)\].,;:!?'"»]+$/;
 /** Pages that only show a coin (launchpads, explorers, charts): the address in them is the target, the page itself is
  * script-rendered and adds no story, so it is not read as a source. */
-const COIN_PAGES = /(^|\.)(elyxa\.trade|boxa\.club|kleos\.fun|elyspump\.\w+|chainzy\.io|stockium\.fun|ascendlaunch\.xyz|olympad\.\w+|supercolony\.\w+|elyscan\.live|kinetiq\.xyz|dexscreener\.com|geckoterminal\.com)$/i;
+const COIN_PAGES = /(^|\.)(elyxa\.trade|boxa\.club|kleos\.fun|elyspump\.\w+|chainzy\.io|stockium\.fun|ascendlaunch\.xyz|olympad\.\w+|supercolony\.\w+|agoradex\.app|montramarkets\.xyz|ogsium\.app|elyscan\.live|kinetiq\.xyz|dexscreener\.com|geckoterminal\.com)$/i;
 
 /** Addresses in order of first appearance, lowercase, distinct. */
 export function addressesIn(text: string): string[] {

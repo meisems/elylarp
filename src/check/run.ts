@@ -96,14 +96,18 @@ export async function runCheck(input: CheckInput, deps: CheckDeps, emit: (event:
     if (evidence instanceof Error) { say("chain", `The chain read failed: ${evidence.message.slice(0, 140)}`); return { status: "failed" as const, reason: `The chain read failed: ${evidence.message.slice(0, 140)}`, market }; }
     const l = evidence.ledger; const c = evidence.controls;
     say("chain", `Checkpoint block ${Number(evidence.checkpoint.block).toLocaleString("en-US")}: ${evidence.checkpoint.detail}`);
-    say("chain", l.status === "complete" ? `Replayed ${l.transfers.toLocaleString("en-US")} transfers from block 0: ${l.holderCount.toLocaleString("en-US")} holders; balances sum to totalSupply(); ${l.balanceChecks.verified}/${l.balanceChecks.attempted} top balances match balanceOf().` : `Holder ledger incomplete after ${l.transfers.toLocaleString("en-US")} transfers: ${l.reason}`);
+    say("chain", l.status === "complete"
+      ? (l.source === "indexed-verified"
+        ? `Holders (${l.indexSource ?? "Elysium index"} + verified on chain via Multicall3): ${l.holderCount.toLocaleString("en-US")} holders; ${l.balanceChecks.verified} top balances matched at block ${evidence.checkpoint.block}.`
+        : `Replayed ${l.transfers.toLocaleString("en-US")} transfers from block 0: ${l.holderCount.toLocaleString("en-US")} holders; balances sum to totalSupply(); ${l.balanceChecks.verified}/${l.balanceChecks.attempted} top balances match balanceOf().`)
+      : `Holder ledger incomplete after ${l.transfers.toLocaleString("en-US")} transfers: ${l.reason}`);
     say("chain", `Controls: owner ${c.ownerReadable ? (c.owner === "0x0000000000000000000000000000000000000000" ? "renounced (zero address)" : c.owner) : "has no owner() getter"}; ${c.proxyKind ? `${c.proxyKind.toUpperCase()} proxy` : "not a proxy"}; ${c.selectors.length ? `${c.selectors.length} administrative function(s) in the code` : "no listed administrative functions in the code"}.`);
     say("chain", evidence.launch ? `Launch record found (tx ${evidence.launch.tx.slice(0, 10)}…${evidence.launch.venue ? `, ${evidence.launch.venue}` : ""}): the creator's metadata on chain${evidence.launch.description ? ", with a description" : ""}${evidence.launch.website ? `, website ${host(evidence.launch.website)}` : ""}.` : l.firstMint?.tx ? "Launch record: the first-mint transaction carries no project metadata." : "Launch record: not read (the first mint was not found).");
     if (market.status === "ok" && market.value) {
       const v = market.value;
       // Market cap from the supply read on chain at the checkpoint, never from the listing's own figure.
       if (v.priceUsd !== null && evidence.identity.totalSupply && evidence.identity.decimals !== null) v.fdvUsd = v.priceUsd * units(evidence.identity.totalSupply, evidence.identity.decimals);
-      say("chain", `Market (GeckoTerminal): ${v.priceUsd !== null ? usd(v.priceUsd) : "no price"}${v.fdvUsd !== null ? `, fully diluted ${usd(v.fdvUsd)}` : ""}${v.liquidityUsd !== null ? `, liquidity ${usd(v.liquidityUsd)}` : ""}${v.change.h24 !== null ? `, 24h ${v.change.h24 >= 0 ? "+" : ""}${(v.change.h24 * 100).toFixed(1)}%` : ""}.`);
+      say("chain", `Market (${v.source}): ${v.priceUsd !== null ? usd(v.priceUsd) : "no price"}${v.fdvUsd !== null ? `, fully diluted ${usd(v.fdvUsd)}` : ""}${v.liquidityUsd !== null ? `, liquidity ${usd(v.liquidityUsd)}` : v.volume24Usd !== null ? `, 24h vol ${usd(v.volume24Usd)}` : ""}${v.change.h24 !== null ? `, 24h ${v.change.h24 >= 0 ? "+" : ""}${(v.change.h24 * 100).toFixed(1)}%` : ""}.`);
     } else say("chain", `Market: ${market.reason}`);
     say("chain", `${evidence.requests} chain requests.`);
     return { status: "ok" as const, evidence, market };
@@ -120,10 +124,11 @@ export async function runCheck(input: CheckInput, deps: CheckDeps, emit: (event:
       pages.push({ record: { url, kind: "page", status: "captured", httpStatus: 200, sha256: await sha256Hex(bytes), capturedAt: new Date(clock()).toISOString(), bytes: bytes.length, title }, reading: { ...readPage(text, "text/plain"), text: "" }, previous: null });
     };
     if (launch?.description && launch.explorer) { await record(launch.explorer, `Launch record on chain${launch.venue ? ` (${launch.venue})` : ""}: the creator's description`, launch.raw || launch.description); say("sources", "Read the creator's description from the token's launch transaction on chain."); }
-    if (info?.description) { await record(info.url, "GeckoTerminal token info: the coin's listed description", info.description); say("sources", "Read the coin's description as listed on GeckoTerminal (submitted for the coin; not checked by GeckoTerminal or ElyLarp)."); }
+    const listingVenue = info?.url.includes("agoradex.app") ? "AgoraDEX" : info?.url.includes("montramarkets.xyz") ? "Montra" : "GeckoTerminal";
+    if (info?.description) { await record(info.url, `${listingVenue} token info: the coin's listed description`, info.description); say("sources", `Read the coin's description as listed on ${listingVenue} (submitted for the coin; not checked by ElyLarp).`); }
     const add = (url: string | null | undefined, from: string) => { if (!urls.length && url && !isMetadataUri(url) && /^https:\/\//i.test(url)) { urls.push(url); notes.push(`The website ${url} comes from ${from}, not from the request.`); } };
     add(launch?.website, `the creator's launch record on chain (tx ${launch?.tx ?? ""})`);
-    add(info?.websites[0], "the coin's GeckoTerminal listing");
+    add(info?.websites[0], `the coin's ${listingVenue} listing`);
     const xLink = launch?.x ?? info?.x ?? null; const tgLink = launch?.telegram ?? info?.telegram ?? null;
     const socials = within(Promise.all([readX(xLink, fetcher), readTelegram(tgLink, fetcher)]).catch((): [null, null] => [null, null]), Math.min(7_500, left()), [null, null] as [Read<XProfile> | null, Read<TgPage> | null]);
     if (!urls.length) {
@@ -159,7 +164,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps, emit: (event:
       launch: launch ? { text: launch.description?.slice(0, 400) ?? null, url: launch.explorer, tx: launch.tx, venue: launch.venue, website: launch.website, x: launch.x, telegram: launch.telegram, creator: launch.creator } : null,
       x: sources.x?.status === "ok" ? sources.x.value : null,
       telegram: sources.telegram?.status === "ok" ? sources.telegram.value : null,
-      listing: sources.info?.description ? { venue: "GeckoTerminal", url: sources.info.url, description: sources.info.description.slice(0, 600), buybackBps: null, creatorShareBps: null, buyback: null } : null,
+      listing: sources.info?.description ? { venue: sources.info.url.includes("agoradex.app") ? "AgoraDEX" : sources.info.url.includes("montramarkets.xyz") ? "Montra" : "GeckoTerminal", url: sources.info.url, description: sources.info.description.slice(0, 600), buybackBps: null, creatorShareBps: null, buyback: null } : null,
     };
     const identity = { name: evidence?.identity.name ?? resolved.target.name, symbol: evidence?.identity.symbol?.replace(/^\$+/, "") ?? resolved.target.symbol };
     const lore = detectLore([{ text: story.launch?.text ?? null, basis: "launch" }, { text: story.site?.text ?? null, basis: "site" }, { text: story.listing?.description ?? null, basis: "listing" }, { text: story.x?.bio ?? null, basis: "x" }, { text: story.telegram?.description ?? null, basis: "telegram" }], identity.name);

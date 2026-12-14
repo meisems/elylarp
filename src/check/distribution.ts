@@ -68,7 +68,11 @@ export function distributionFrom(evidence: TokenEvidence): DistributionResult {
   if (ledger.status !== "complete" || !ledger.supply) return { ...base, status: "insufficient", reason: ledger.reason ?? "The holder ledger is incomplete." };
   const supply = BigInt(ledger.supply);
   if (supply <= BigInt(0)) return { ...base, status: "insufficient", reason: "Total supply is zero." };
-  coverage.push(`Every Transfer log from block 0 to ${checkpoint.block} (${ledger.transfers.toLocaleString("en-US")} transfers) replayed and reconciled with totalSupply(); ${ledger.balanceChecks.verified} top balances re-read with balanceOf() at that block.`);
+  if (ledger.source === "indexed-verified") {
+    coverage.push(`Holder addresses come from ${ledger.indexSource ?? "an Elysium token index"} because full transfer replay was unavailable (${ledger.fallbackNote ?? "RPC log limit"}); balances were verified directly on chain at block ${checkpoint.block} via Multicall3.`);
+  } else {
+    coverage.push(`Every Transfer log from block 0 to ${checkpoint.block} (${ledger.transfers.toLocaleString("en-US")} transfers) replayed and reconciled with totalSupply(); ${ledger.balanceChecks.verified} top balances re-read with balanceOf() at that block.`);
+  }
   coverage.push(checkpoint.basis === "posted" ? checkpoint.detail : `${checkpoint.detail} A re-sequence could change recent transfers.`);
   // Known infrastructure beyond the kept rows (a burn address ranked 26th) is still not circulating.
   const kept = new Set(ledger.holders.map((item) => item.address));
@@ -94,7 +98,9 @@ export function distributionFrom(evidence: TokenEvidence): DistributionResult {
   if (topTenBps >= FLAG_THRESHOLDS.topTenBps) flags.push({ id: "top-ten", text: `The top 10 non-infrastructure holders hold ${pct(topTenBps)} of circulating supply.`, threshold: `≥ ${pct(FLAG_THRESHOLDS.topTenBps)}` });
   if (mint && mintBps !== null && mintBps >= FLAG_THRESHOLDS.firstMintBps) flags.push({ id: "first-mint", text: `The first mint's recipient ${short(mint.to)} still holds ${pct(mintBps)}.`, threshold: `≥ ${pct(FLAG_THRESHOLDS.firstMintBps)}` });
   coverage.push("Holders that are contracts but not identified (for example a multisig or a vault) count as holders and are labelled.");
-  coverage.push(`Rows past the ${LEDGER_LIMITS.topChecked} largest balances come from the replay and were not read again with balanceOf(). Labels cover known contracts and the launching wallet only: an unlabelled wallet is simply not tagged, and being early or funded by the deployer shows timing, not intent.`);
+  coverage.push(ledger.source === "indexed-verified"
+    ? "Top indexed holder balances (up to 100) were re-read on chain via Multicall3 at the checkpoint; wallets outside that index are not included."
+    : `Rows past the ${LEDGER_LIMITS.topChecked} largest balances come from the replay and were not read again with balanceOf(). Labels cover known contracts and the launching wallet only: an unlabelled wallet is simply not tagged, and being early or funded by the deployer shows timing, not intent.`);
   coverage.push(links ? `First HYPE funding was traced for ${links.traced} of ${links.tracedOf} of the largest wallets by searching their balance history. A wallet funded through a contract call, or holding no HYPE now, stays untraced, and funders with over 1,000 transactions count as services and link nobody.` : "First HYPE funding was not traced in this check, so shared funders are not evaluated.");
   const excluded = infra.map((item) => ({ address: item.address, label: item.label ?? "Infrastructure", shareBps: Number(BigInt(item.balance) * BigInt(10_000) / supply) }));
   return {

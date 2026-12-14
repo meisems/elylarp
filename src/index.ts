@@ -3,6 +3,7 @@
 // /api/r/<id>, /api/board, /logo/<address>, /api/telegram (bot webhook, off until configured).
 
 import { BRAND } from "./brand.ts";
+import { elysiumMarketAndInfo } from "./chain/elysium-api.ts";
 import { GECKO, geckoGet, knownImage, trendingBoard } from "./chain/gecko.ts";
 import { coinStamp, type CheckResult } from "./check/check-result.ts";
 import { runCheck, type CheckEvent } from "./check/run.ts";
@@ -80,15 +81,23 @@ async function home(env: Env): Promise<string> {
   return homeMain(board, verdicts, recent);
 }
 
-/** The coin's logo from GeckoTerminal's image host, served from here (raster only, 300 KB) and cached at the edge a day. */
+/** The coin's logo from AgoraDEX/Montra/GeckoTerminal image hosts, served from here (raster only, 300 KB) and cached a day. */
 async function logo(request: Request, address: string): Promise<Response> {
   const edge = (caches as unknown as { default: Cache }).default;
   const key = new Request(new URL(`/logo/${address}`, request.url).toString());
   const hit = await edge.match(key).catch(() => undefined); if (hit) return hit;
   const none = (status = 404) => new Response("no logo", { status, headers: { "cache-control": "public, max-age=3600" } });
   let src = knownImage(address);
-  if (!src) { const body = await geckoGet(`/networks/${GECKO.network}/tokens/${address}`, 86_400); const url = (body?.data as { attributes?: { image_url?: unknown } } | undefined)?.attributes?.image_url; src = typeof url === "string" ? url : null; if (!body) return none(503); }
-  if (!src || !/^https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\//.test(src)) return none();
+  if (!src) {
+    const ely = await elysiumMarketAndInfo(address).catch(() => null);
+    src = ely?.info?.image ?? null;
+  }
+  if (!src) {
+    const body = await geckoGet(`/networks/${GECKO.network}/tokens/${address}`, 86_400);
+    const url = (body?.data as { attributes?: { image_url?: unknown } } | undefined)?.attributes?.image_url;
+    src = typeof url === "string" ? url : null;
+  }
+  if (!src || !/^https:\/\/(assets\.geckoterminal\.com\/|coin-images\.coingecko\.com\/|www\.agoradex\.app\/api\/img|api\.montramarkets\.xyz\/metadata\/|ipfs\.filebase\.io\/ipfs\/)/.test(src)) return none();
   const image = await fetch(src, { signal: AbortSignal.timeout(5000) }).catch(() => null);
   const type = (image?.headers.get("content-type") ?? "").split(";")[0];
   if (!image?.ok || !/^image\/(png|jpeg|webp|gif|avif)$/.test(type)) return none();
