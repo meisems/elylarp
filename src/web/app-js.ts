@@ -64,15 +64,36 @@ document.addEventListener("click",function(e){
 });
 document.querySelectorAll("img[data-fallback]").forEach(function(img){function swap(){var s=document.createElement("span");s.className=img.className;s.setAttribute("aria-hidden","true");s.textContent=img.getAttribute("data-fallback");img.replaceWith(s)}if(img.complete&&!img.naturalWidth)swap();else img.addEventListener("error",swap)});
 
+/* ---------- quick holder words on the trending board (before any check) ---------- */
+var quick=[].slice.call(document.querySelectorAll("[data-quick]"));
+if(quick.length&&"IntersectionObserver" in window){
+  var qo=new IntersectionObserver(function(entries){entries.forEach(function(en){if(!en.isIntersecting)return;qo.unobserve(en.target);var chip=en.target;
+    fetch("/api/quick/"+chip.getAttribute("data-quick")).then(function(r){return r.json()}).then(function(j){if(!j.word){chip.remove();return}chip.textContent=j.word;chip.dataset.tone=j.tone;chip.title="Launchpad holder index, before any check: top 10 non-pool wallets hold "+j.insidersPct.toFixed(1)+"%"}).catch(function(){chip.remove()})})},{rootMargin:"200px"});
+  quick.forEach(function(c){qo.observe(c)});
+}
+/* ---------- "Right now" on a report: live momentum and the move since the check ---------- */
+var nowBox=document.querySelector("[data-now]");
+if(nowBox){
+  var since=parseFloat(nowBox.getAttribute("data-since"));
+  fetch("/api/now/"+nowBox.getAttribute("data-now")+(since>0?"?since="+since:"")).then(function(r){return r.json()}).then(function(j){
+    var w=nowBox.querySelector("[data-now-word]"),l=nowBox.querySelector("[data-now-line]");
+    if(j.momentum){w.hidden=false;w.textContent=j.momentum.word;w.dataset.tone=j.momentum.tone;w.title="Over "+j.momentum.basis+", read just now"}
+    if(j.sinceCheck!=null){var pctv=(j.sinceCheck*100);l.hidden=false;l.textContent="Since the check: "+(pctv>=0?"+":"−")+Math.abs(pctv).toFixed(1)+"% (price now, from "+j.market.source+")";l.className="live "+(pctv>=0?"up":"down")}
+  }).catch(function(){});
+}
+
 /* ---------- the live check ---------- */
 var form=document.querySelector("form[data-ask]");if(!form)return;
 var input=form.querySelector("input[name=q]"),button=form.querySelector("button[type=submit]"),run=document.querySelector("[data-run]");
 var logEl=run.querySelector(".log"),status=run.querySelector("[data-status]"),note=document.querySelector("[data-note]"),actions=run.querySelector(".run-actions");
+var screen=run.querySelector("[data-screen]"),screenImg=run.querySelector("[data-screen-img]"),screenUrl=run.querySelector("[data-screen-url]"),creditsEl=document.querySelector("[data-credits]");
+var creditsSeen=false;function showCredits(left,of,live){if(live)creditsSeen=true;else if(creditsSeen)return;if(creditsEl)creditsEl.textContent=left+" of "+of+" free checks left today. Opening any report is free."}
+fetch("/api/credits").then(function(r){return r.json()}).then(function(j){if(typeof j.left==="number")showCredits(j.left,j.of)}).catch(function(){});
 var controller=null,startedAt=0,timer=0;
 function el(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
 function line(text,phase){var li=el("li");if(phase){var b=el("b",null,phase+" ");li.appendChild(b)}li.appendChild(document.createTextNode(text));logEl.appendChild(li);logEl.scrollTop=logEl.scrollHeight}
 function showNote(text,tone){note.hidden=false;note.textContent=text;note.dataset.tone=tone||""}
-function reset(){run.classList.add("on");logEl.textContent="";note.hidden=true;note.textContent="";actions.textContent="";run.querySelectorAll(".step").forEach(function(s){s.dataset.state="";s.querySelector(".step-ms").textContent="waiting"});var ch=document.querySelector("[data-choices]");if(ch)ch.remove();}
+function reset(){run.classList.add("on");logEl.textContent="";screen.hidden=true;screenImg.removeAttribute("src");note.hidden=true;note.textContent="";actions.textContent="";run.querySelectorAll(".step").forEach(function(s){s.dataset.state="";s.querySelector(".step-ms").textContent="waiting"});var ch=document.querySelector("[data-choices]");if(ch)ch.remove();}
 function tick(){status.textContent="Running · "+((Date.now()-startedAt)/1000).toFixed(1)+" s"}
 function busy(on){button.disabled=on;button.textContent=on?"Checking…":"Check";input.setAttribute("aria-busy",on?"true":"false");if(on){startedAt=Date.now();tick();timer=setInterval(tick,200)}else clearInterval(timer)}
 function addAction(text,fn,cls){var b=el("button","btn btn-quiet",text);b.type="button";if(cls)b.className+=" "+cls;b.addEventListener("click",fn);actions.appendChild(b);return b}
@@ -81,6 +102,9 @@ function choose(options){var box=el("div","choices");box.setAttribute("data-choi
 function onEvent(ev){
   if(ev.t==="phase"){var s=run.querySelector('.step[data-phase="'+ev.phase+'"]');if(s){s.dataset.state=ev.state;s.querySelector(".step-ms").textContent=ev.state==="start"?"running":ev.state==="done"?(ev.ms/1000).toFixed(1)+" s":"failed"}}
   else if(ev.t==="log")line(ev.text,ev.phase);
+  else if(ev.t==="agent")line(ev.detail,"agent · "+ev.action);
+  else if(ev.t==="frame"){screen.hidden=false;screenImg.src="data:image/jpeg;base64,"+ev.jpeg;screenUrl.textContent=ev.url}
+  else if(ev.t==="credits")showCredits(ev.left,ev.of,true);
   else if(ev.t==="note")showNote(ev.text,ev.tone);
   else if(ev.t==="choose"){busy(false);status.textContent="Pick one";showNote(ev.text);actions.textContent="";choose(ev.options)}
   else if(ev.t==="reuse"){line(ev.text);status.textContent="Done";location.assign(ev.url)}

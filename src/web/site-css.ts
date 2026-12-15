@@ -184,5 +184,41 @@ details.more{margin-top:1rem;border-top:1px solid var(--line);padding-top:.6rem}
 .prose table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.8rem 0}.prose th,.prose td{border-bottom:1px solid var(--line);padding:.45rem .4rem;text-align:left;vertical-align:top}
 /* footer */
 .foot{border-top:1px solid var(--line);max-width:var(--w);width:100%;margin:0 auto;padding:1.2rem var(--pad) 2rem;color:var(--ink-2);font-size:.88rem}.foot p{margin:.3rem 0;display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}.social{gap:1rem!important}
+/* scores: a rubbed streak as long as the score, in the word's colour */
+.score{display:inline-flex;align-items:center;gap:.45rem;vertical-align:middle}.score b{font:700 1rem/1 var(--mono);min-width:1.8rem;text-align:right}
+.score svg{width:3.6rem;height:.55rem;transform:rotate(-4deg)}.score .track{fill:var(--line)}.score .fill{fill:var(--ash)}
+.score[data-tone="good"] .fill{fill:var(--gold)}.score[data-tone="mid"] .fill{fill:var(--ochre)}.score[data-tone="bad"] .fill{fill:var(--oxide)}
+.v .say{flex-wrap:wrap}.v .say .w{white-space:nowrap}.v .say .score b{font-size:1.6rem;min-width:2.4rem}.v .say .score svg{width:3rem}.v small{display:block;margin-top:.35rem;font-size:.8rem}
+.totalbar{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1rem;align-items:center;margin-top:1.4rem;padding:1rem 1.1rem;border-radius:var(--r);background:var(--stone);color:var(--stone-ink)}
+.total-n{font:700 clamp(2.4rem,7vw,3.4rem)/1 var(--mono);color:var(--s-gold);min-width:4.2rem;text-align:center}
+.totalbar b{font:600 .78rem/1.2 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--stone-dim)}.totalbar p{margin:.3rem 0 0;font:400 1.08rem/1.45 var(--serif)}
+.live{margin:.3rem 0 0;font:600 .9rem/1.3 var(--mono)}.up{color:var(--verd)}.down{color:var(--oxide)}
+.sub{margin:1.2rem 0 0;font-size:1.1rem}.more-link{margin:.8rem 0 0}
+/* the investigator's screen, inside the stone */
+.screen{margin:.9rem 0 0;border-radius:8px;overflow:hidden;border:1px solid #3a3f48;background:#0b0c0f}
+.screen-bar{display:flex;align-items:center;gap:.35rem;padding:.35rem .55rem;background:var(--stone-2)}.screen-bar span{width:.5rem;height:.5rem;border-radius:50%;background:#4a4f58}
+.screen-bar code{margin-left:.4rem;color:var(--stone-dim);font-size:.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen img{display:block;width:100%;height:auto;aspect-ratio:1180/760;object-fit:cover;object-position:top}
+.chip.quick{font-weight:500}.chips-link{display:flex;gap:.35rem;text-decoration:none}
+/* the board of checked coins */
+.board-page .sec-head h1{font-size:clamp(1.7rem,4vw,2.3rem)}
+.tabs{display:flex;flex-wrap:wrap;gap:.3rem;margin:1rem 0 .4rem}.tabs a{min-height:44px;display:inline-flex;align-items:center;padding:0 .9rem;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-weight:600}
+.tabs a[aria-current]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin:.6rem 0}.filters label{display:grid;gap:.2rem;font-size:.78rem;color:var(--ink-2)}.filters .grow{flex:1 1 15rem}
+.filters input,.filters select{min-height:44px;padding:0 .6rem;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit;font-size:.95rem;width:100%}
+.views{margin:.2rem 0 .8rem;font-size:.88rem;color:var(--ink-2)}.views a[aria-current]{font-weight:700;color:var(--ink)}
+.board-grid{display:grid;gap:1.6rem;grid-template-columns:minmax(0,1fr)}@media (min-width:64rem){.board-grid{grid-template-columns:minmax(0,1fr) 17rem}}
+table.checks{border-collapse:collapse;width:100%;min-width:40rem;font-size:.92rem}.checks th{font:600 .72rem/1.2 var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--ink-2);text-align:left;padding:.5rem .4rem;border-bottom:1px solid var(--line)}
+.checks td{padding:.55rem .4rem;border-bottom:1px solid var(--line);vertical-align:middle}.checks .n{text-align:right;font-family:var(--mono)}.checks .chip{margin-left:.3rem}
+.coinlink{display:flex;align-items:center;gap:.6rem;text-decoration:none}.coinlink span{display:grid}.coinlink small{color:var(--ink-2);max-width:12rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.coinlink .logo,.card .logo{width:2.2rem;height:2.2rem;border-radius:50%;background:var(--paper-2);object-fit:cover;display:grid;place-items:center;font:700 .8rem var(--serif);color:var(--ink-2);flex:none}
+.inv{font:600 .68rem/1 var(--mono);text-transform:uppercase;color:var(--verd);margin-left:.3rem}
+.cards{list-style:none;margin:0;padding:0;display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr))}
+.card{display:grid;gap:.5rem;height:100%;padding:.9rem;border:1px solid var(--line);border-radius:var(--r);text-decoration:none;background:var(--paper)}.card:hover{border-color:var(--ink-2)}
+.card-top{display:flex;align-items:center;gap:.6rem}.card-top>span:nth-child(2){display:grid;flex:1;min-width:0}.card-top small{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .total{font:700 1.5rem/1 var(--mono)}.card-row{display:grid;grid-template-columns:4.2rem auto minmax(0,1fr);gap:.5rem;align-items:center;font-size:.85rem;color:var(--ink-2)}
+.card .word{font-weight:600;color:var(--ink)}.card-sum{font:400 .9rem/1.4 var(--serif)}.card-foot{font-size:.78rem;color:var(--ink-2)}
+.side section+section{margin-top:1.6rem}.side h2{font-size:1.1rem;margin-bottom:.5rem}
+.mini{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}.mini li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem;padding:.4rem 0;border-bottom:1px solid var(--line);font-size:.9rem}.mini li>span{color:var(--ink-2);font-family:var(--mono);font-size:.82rem}.mini small{color:var(--oxide)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}.boot{display:none!important}.step[data-state="start"] .rub{opacity:.85;stroke-dashoffset:calc(var(--len,300) * .5)}}
 `;

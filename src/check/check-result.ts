@@ -142,7 +142,30 @@ export interface CheckResult {
   missing: string[];
   notes: string[];
   state: "complete" | "partial";
+  /** The investigator's reading (agent-v1): a Claude agent that used the coin's site in a browser and read X and GitHub. */
+  agent?: AgentReport;
+  /** The launching wallet ("dev"), when the launch record or the holder index names it. */
+  dev?: string | null;
 }
+
+/** What the investigator found. "skipped": it was not configured or not allowed for this check, with the reason. */
+export type AgentReport =
+  | { status: "skipped" | "failed"; reason: string }
+  | {
+    status: "done"; rule: "agent-v1"; model: string;
+    /** 0–100: how much of the story the agent could show to be real. */
+    storyScore: number;
+    /** Deliberate deception was shown (a faked product, a copied identity, a contract that is not what it says). */
+    scam: boolean;
+    /** One line a person can repeat. */
+    summary: string;
+    findings: { tag: "works" | "risk"; text: string; evidence: string }[];
+    /** What would move the verdict, either way. */
+    wouldChange: string[];
+    /** Every action the agent took, in order (the command log). */
+    steps: { at: string; action: string; detail: string }[];
+    usage: { input: number; output: number };
+  };
 
 /** How the narrative summary follows from the material claims (also printed on every report). */
 export const NARRATIVE_DERIVATION = "Contradicted if any material claim is contradicted. Otherwise Supported only when every material claim was assessed and supported. Otherwise Partly supported when at least one is supported or partly supported. Otherwise Unverified. Context statements do not count.";

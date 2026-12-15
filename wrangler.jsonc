@@ -1,10 +1,13 @@
 // ElyLarp Worker. Non-secret settings only. Secrets are set on the Worker (dashboard → Settings → Variables and
-// Secrets), never here: ELYLARP_HASH_SALT (recommended), ELYLARP_TELEGRAM_TOKEN and ELYLARP_TELEGRAM_SECRET (bot only).
+// Secrets), never here: ELYLARP_HASH_SALT (recommended), ANTHROPIC_API_KEY (the investigator), ELYLARP_TELEGRAM_TOKEN
+// and ELYLARP_TELEGRAM_SECRET (Telegram bot), X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN and X_ACCESS_SECRET (X bot).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "elylarp",
   "main": "src/index.ts",
   "compatibility_date": "2026-05-15",
+  // @cloudflare/puppeteer (the investigator's browser) needs Node's built-ins.
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
@@ -16,8 +19,12 @@
     // Comma-separated Elysium (chain 99901) public RPC endpoints, tried with per-isolate failover and resting.
     "RPC_URLS": "https://rpc.elysium.kinetiq.xyz,https://rpc.montramarkets.xyz,https://rpc.agoradex.app,https://rpc.elyscan.live,https://rpc.mesa.cx,https://rpc.betweenquotes.xyz,https://rpc.ascendlaunch.xyz,https://rpc.chainzy.io,https://rpc-live.boxa.club,https://rpc.boxa.club"
   },
+  // Cloudflare Browser Rendering for the investigator. Free plan: 10 browser-minutes a day; more on Workers Paid.
+  "browser": { "binding": "BROWSER" },
   "d1_databases": [
     { "binding": "DB", "database_name": "elylarp", "database_id": "007b936c-0a51-4cac-bce9-e5ebc33fada4", "migrations_dir": "migrations" }
-  ]
-  // No "triggers": ElyLarp has no cron. No Durable Objects.
+  ],
+  // One cron: the X bot reads its mentions every 5 minutes. It returns at once while the bot is not configured.
+  "triggers": { "crons": ["*/5 * * * *"] }
+  // No Durable Objects.
 }

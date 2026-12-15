@@ -38,7 +38,7 @@ export function page(o: PageOptions): string {
 <script>${THEME_SCRIPT}</script><script src="${assetPath("app.js")}" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>${o.path === "/" ? bootOverlay : ""}
 <header class="top"><a class="brand" href="/" aria-label="${BRAND.name} home">${mark(30, null)}<span class="word"><i>Ely</i>Larp</span></a>
-<nav class="nav" aria-label="Main">${nav("/", "Check", "check")}${nav("/#board", "Board", "board")}${nav("/docs", "Docs", "docs")}</nav>${themeButton}</header>
+<nav class="nav" aria-label="Main">${nav("/", "Check", "check")}${nav("/board", "Board", "board")}${nav("/docs", "Docs", "docs")}</nav>${themeButton}</header>
 <main id="main" tabindex="-1">${o.main}</main>
 <footer class="foot"><p>${mark(18, null)} <b>${BRAND.name}</b> reads Elysium (chain 99901) only. A check is evidence at one moment, not advice and not a guarantee. <a href="/docs/limits">What it can't see</a>.</p>${social ? `<p class="social">${social}</p>` : ""}</footer>
 </body></html>`;

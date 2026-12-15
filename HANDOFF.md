@@ -36,7 +36,7 @@ the larpsium checkout was not touched) and LarpCheck's mechanism (not its wordin
   RPC caps an answer at 10,000 logs, and backs off when it rate-limits bursts.
 - **Network record updated:** Kinetiq now documents 99901 as Elysium mainnet (docs: connecting-to-elysium), official RPC
   rpc.elysium.kinetiq.xyz (Conduit), explorer elysium.kinetiq.xyz/explorer. rpc.volta.family is closed.
-- **No 0–100 score is shown** (the fairness number from Larpsium is kept in data only, not displayed).
+- **Scores (changed 15 Dec 2026, owner asked for LarpCheck parity):** story 0–100 + seven words (Real, Mostly real, Half there, Just talk, Leans larp, Larp, Scam flag), holders 0–100 + four words (Fair, Okay, Bunched, Rigged), total = average. Rule elylarp-score-v1 in `src/check/score.ts`.
 
 ## Environment notes (this machine)
 
@@ -60,3 +60,31 @@ the larpsium checkout was not touched) and LarpCheck's mechanism (not its wordin
 Domain; X handle; Telegram bot username + token + webhook secret (optional); ELYLARP_HASH_SALT; creating the D1 database
 and its ID; Workers Free vs Paid (CPU); the go-ahead to create a GitHub repo, push and deploy. Optional: an ElyLarp token
 contract (none is linked).
+
+## Marketing kit (`marketing/`, 15 Dec 2026)
+
+- Design (redone 15 Dec at the owner's request: more marketable, nothing that reads as AI-made): flat solid brand
+  colours (basalt, bone, gold, verd, oxide), the slab mark redrawn as vector SVG, Inter Tight + JetBrains Mono, and
+  real site screenshots cropped large so they bleed off the frame. No Gemini imagery. Official domain **elylarp.app** (owner, 15 Dec) is on every frame, caption and the video close (it was left out earlier while the site
+  is not official yet). The site itself still uses the Gemini logo and hero.
+- `node marketing/shoot.mjs https://elylarp.itstest.workers.dev <report-id> [coin]` → `shots/` (report iHkjZqSGLokLqO9b
+  = $LEASH); `node marketing/render.mjs` → `exports/*.jpg`. Copy in `posts.mjs`, every claim taken from the docs.
+- Video (`marketing/video/`): `voice.mjs` (edge-tts en-GB-RyanNeural) → `render.mjs` (flat scenes, colour-panel wipes)
+  → `music.mjs` (original synth track, D Dorian 112 BPM) → `mux.mjs` → `elylarp.mp4` (70.4 s).
+- Posted to @bullpostek with @TheWarpdBot (`TG_ENV_FILE=D:/Github-Cloudflare-Projects/threadsium/marketing/.env`,
+  `TELEGRAM_CHAT=@bullpostek`): logo 1590, banner 1591, intro 1592 (pinned), bullposts 1594–1615, video 1616 (pinned).
+  All photo posts were edited in place to the new design. Receipts in `marketing/receipts.json` (untracked).
+  After any change: re-render, then `telegram.mjs --edit <ids>`.
+- Rotate the bot token in @BotFather (it was pasted into chat in an earlier project).
+
+## LarpCheck parity (15 Dec 2026, uncommitted)
+
+Owner chose: Claude agent + browser investigator, free daily credits with no sign-in, board lists and filters, TG and X bots. Same functions as larpcheck.app, ElyLarp's own words and look.
+
+- **Investigator** `src/agent/investigate.ts`: a Messages API tool loop (open_page, click, type_text, scroll, github_repo, finish) on `claude-opus-5-5` (override: var `ELYLARP_AGENT_MODEL`). It uses effort medium and server-side refusal fallbacks (`fallbacks: "default"`). It drives Cloudflare Browser Rendering (`BROWSER` binding, `@cloudflare/puppeteer`, needs `nodejs_compat`), streams a screenshot after each action, and opens public https only. Caps: 18 tool calls, 95 s, `ELYLARP_AGENT_DAILY_CAP` (default 150 runs a day). Off until the `ANTHROPIC_API_KEY` secret is set.
+- **Credits** (`src/store.ts`): 3 free checks per visitor per UTC day (salted IP hash), at most 3 a minute, 300 for everyone per hour. Reuse within 10 min and opening reports are free. `GET /api/credits`.
+- **Board** `/board`: lists latest / most checked / most real / least real. Search by name, $ticker, CA or dev wallet. Filters for story, holders, rank by and window. Table or cards. Side lists for most checked and devs. `GET /api/checks`.
+- **Right now**: `GET /api/now/<ca>?since=<price>` for Rising/Flat/Falling and the move since the check. `GET /api/quick/<ca>` gives the pre-check holder word from AgoraDEX's index.
+- **X bot** `src/xbot.ts`: cron `*/5 * * * *` reads mentions and replies with OAuth 1.0a. Off until `BRAND.x` and the secrets `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN` and `X_ACCESS_SECRET` are set. Needs a paid X API tier. Telegram replies now carry the scores.
+- **Migration** `0002_scores_board.sql`: score, dev and price columns, plus a `kv` table. Run `npm run db:migrate` before deploying.
+- Known: local `wrangler dev` logs "Uncaught Error: internal error" during the chain read. HEAD 80068c5 does the same and the check still finishes.

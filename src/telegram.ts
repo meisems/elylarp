@@ -5,7 +5,8 @@
 import { BRAND } from "./brand.ts";
 import { coinStamp } from "./check/check-result.ts";
 import { checkFlow, type Env } from "./index.ts";
-import { CONTRACT, HOLDERS, STORY, usd, change } from "./web/format.ts";
+import { scoresOf } from "./check/score.ts";
+import { CONTRACT, usd, change } from "./web/format.ts";
 
 export const telegramReady = (env: Env) => Boolean(BRAND.telegramBot && env.ELYLARP_TELEGRAM_TOKEN && env.ELYLARP_TELEGRAM_SECRET);
 const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -43,11 +44,13 @@ export async function handleTelegram(request: Request, env: Env, ctx: ExecutionC
       if (event.t === "choose") { failure = event.text; choices = event.options.map((option) => `• <code>${escapeHtml(option.value)}</code> ${escapeHtml(option.label)}`); }
     }).catch((error: Error) => { failure = `The check stopped: ${error.message.slice(0, 100)}`; return null; });
     if (!done) { await send(env, message.chat.id, [escapeHtml(failure || "No coin found."), ...choices].join("\n"), message.message_id, message.message_thread_id); return; }
-    const r = done.result; const t = r.target!; const m = r.market.status === "ok" ? r.market.value! : null;
+    const r = done.result; const t = r.target!; const sc = scoresOf(r); const m = r.market.status === "ok" ? r.market.value! : null;
     const lines = [
       `<b>$${escapeHtml((t.symbol ?? "?").replace(/^\$+/, ""))}</b> ${escapeHtml(t.name ?? "")} · Elysium`,
-      `Story: <b>${STORY[r.narrative.status].word}</b>`,
-      `Holders: <b>${HOLDERS[r.distribution.status].word}</b>${r.distribution.status === "clear" || r.distribution.status === "flags" ? ` (${r.distribution.holderCount ?? "?"} holders, top 10 ${((r.distribution.topTenBps ?? 0) / 100).toFixed(1)}%)` : ""}`,
+      `Story: <b>${sc.story}/100 · ${sc.storyWord}</b>${r.agent?.status === "done" ? " (product used in a browser)" : ""}`,
+      `Holders: <b>${sc.holders ?? "—"}${sc.holders !== null ? "/100" : ""} · ${sc.holdersWord}</b>${r.distribution.status === "clear" || r.distribution.status === "flags" ? ` (${r.distribution.holderCount ?? "?"} holders, top 10 ${((r.distribution.topTenBps ?? 0) / 100).toFixed(1)}%)` : ""}`,
+      `Total: <b>${sc.total}</b>`,
+      r.agent?.status === "done" ? `<i>${escapeHtml(r.agent.summary)}</i>` : "",
       `Contract: <b>${CONTRACT[coinStamp(r).stamp].word}</b>`,
       m ? `Right now: ${usd(m.priceUsd)} (${change(m.change.h24)} 24h), liquidity ${usd(m.liquidityUsd)}` : "",
       "", `${origin}/r/${done.id}`, "<i>Evidence at one moment, not advice.</i>",

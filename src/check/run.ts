@@ -20,12 +20,13 @@ import { detectLore } from "./narrative/lore.ts";
 import { readTelegram, readX, type Read, type TgPage, type XProfile } from "./narrative/socials.ts";
 import { networkGate, type GateResult } from "./network-gate.ts";
 
-export type Phase = "resolve" | "chain" | "sources" | "verdict";
+export type Phase = "resolve" | "chain" | "sources" | "verdict" | "investigate";
 export const PHASES: { id: Phase; label: string }[] = [
   { id: "resolve", label: "Find the coin on Elysium" },
   { id: "chain", label: "Read its chain" },
   { id: "sources", label: "Read its story" },
   { id: "verdict", label: "Weigh the claims" },
+  { id: "investigate", label: "Use the product" },
 ];
 export type CheckEvent =
   | { t: "phase"; phase: Phase; state: "start" | "done" | "failed"; ms?: number }
@@ -205,6 +206,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps, emit: (event:
       log: log.map((item) => ({ at: new Date(item.at).toISOString(), text: item.text })),
       durationMs: now - started,
       findings: allFindings.slice(0, 8), missing, notes, state: partial ? "partial" as const : "complete" as const,
+      dev: launch?.creator?.toLowerCase() ?? null,
     } satisfies CheckResult;
   });
   return result;

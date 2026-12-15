@@ -11,7 +11,8 @@ import { elysiumMarketAndInfo, resetElysiumApiMemo, searchElysiumTokens } from "
 import { decodeBalances, ELYSIUM_GENESIS, encodeBalances, resetRpcState, Rpc } from "../src/chain/rpc.ts";
 import { resolveText } from "../src/intake.ts";
 import { networkWithRpc, parseRpcUrls, PRIMARY_NETWORK } from "../src/lib/network.ts";
-import { Store, QUOTAS, visitorKey } from "../src/store.ts";
+import { FREE_CHECKS_PER_DAY, Store, QUOTAS, visitorKey } from "../src/store.ts";
+import { scoresOf } from "../src/check/score.ts";
 import type { CheckResult } from "../src/check/check-result.ts";
 import { memoryD1 } from "./d1.ts";
 import worker from "../src/index.ts";
@@ -53,17 +54,22 @@ test("reports: saved, read back, newest listed per coin, unlisted never reused",
   assert.equal((await store.recent()).length, 1);
 });
 
-test("quotas: a visitor gets the documented number of checks per window, then a retry time; the window resets", async () => {
-  let now = 1_800_000_000_000;
+test("free checks: a visitor gets the documented checks per UTC day, credits count down, and they come back after midnight", async () => {
+  let now = Date.UTC(2026, 11, 15, 9, 0, 0);
   const store = new Store(memoryD1().db, () => now);
   const key = await visitorKey("203.0.113.7", "test-salt");
   assert.match(key, /^[0-9a-f]{32}$/);
-  for (let i = 0; i < QUOTAS.perVisitor.count; i++) assert.deepEqual(await store.allow(key), { ok: true });
+  assert.deepEqual(await store.credits(key), { left: FREE_CHECKS_PER_DAY, of: FREE_CHECKS_PER_DAY, resetsAt: "2026-12-16T00:00:00.000Z" });
+  for (let i = 0; i < FREE_CHECKS_PER_DAY; i++) { assert.deepEqual(await store.allow(key), { ok: true, left: FREE_CHECKS_PER_DAY - 1 - i }); now += QUOTAS.burst.windowMs + 1; }
+  assert.equal((await store.credits(key)).left, 0);
   const refused = await store.allow(key);
   assert.equal(refused.ok, false);
-  if (!refused.ok) { assert.equal(refused.scope, "visitor"); assert.ok(refused.retryAfter > 0); }
-  now += QUOTAS.perVisitor.windowMs + 1;
-  assert.deepEqual(await store.allow(key), { ok: true });
+  if (!refused.ok) { assert.equal(refused.scope, "day"); assert.ok(refused.retryAfter > 0 && refused.retryAfter <= 86_400); }
+  now = Date.UTC(2026, 11, 16, 0, 0, 1);
+  assert.deepEqual(await store.allow(key), { ok: true, left: FREE_CHECKS_PER_DAY - 1 });
+  // The investigator's daily cap is separate from anyone's credits.
+  assert.equal(await store.allowAgent(1), true);
+  assert.equal(await store.allowAgent(1), false);
 });
 
 const env = () => ({ DB: memoryD1().db, ELYLARP_PUBLIC_URL: "https://elylarp.test", ELYLARP_HASH_SALT: "test-salt", ELYLARP_TELEGRAM_TOKEN: "", ELYLARP_TELEGRAM_SECRET: "" });
@@ -86,7 +92,7 @@ test("routes: docs are an allowlist, security headers are on every page, cross-s
   assert.match(await (await get("/robots.txt")).text(), /User-agent/);
 });
 
-test("report pages: a saved report renders with its verdict words and no 0–100 score", async () => {
+test("report pages: a saved report renders its scores, words and total", async () => {
   const e = env();
   const id = await new Store(e.DB).save(fixture, { listed: true, via: "web" });
   const page = await get(`/r/${id}`, undefined, e);
@@ -94,7 +100,12 @@ test("report pages: a saved report renders with its verdict words and no 0–100
   const html = await page.text();
   assert.match(html, /\$LEASH/);
   assert.match(html, /Story/);
-  assert.doesNotMatch(html, /\/100\b|score/i);
+  const sc = scoresOf(fixture);
+  assert.match(html, new RegExp(`class="total-n"[^>]*>${sc.total}<`));
+  assert.match(html, new RegExp(sc.storyWord));
+  assert.match(html, /data-now="0x/);
+  const api = await (await get(`/api/r/${id}`, undefined, e)).json() as { scores: { total: number } };
+  assert.equal(api.scores.total, sc.total);
   assert.equal((await get("/r/nope-not-there", undefined, e)).status, 404);
 });
 

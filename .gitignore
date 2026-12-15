@@ -7,3 +7,11 @@ node_modules/
 
 # Marketing kit (screenshots, post images, video): kept locally, not in the repo
 /brand/
+
+marketing/receipts.json
+marketing/shots/
+marketing/exports/
+marketing/*.jpg
+marketing/video/build/
+marketing/video/*.jpg
+marketing/video/elylarp.mp4

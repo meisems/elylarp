@@ -1,15 +1,21 @@
-// ElyLarp Worker. One D1 binding (DB); no cron, no Durable Objects: every check runs when someone asks for one.
-// Routes: / (check + board), /check (no-JS check), /r/<id> (report), /docs/*, /api/check (streamed check),
-// /api/r/<id>, /api/board, /logo/<address>, /api/telegram (bot webhook, off until configured).
+// ElyLarp Worker. Bindings: DB (D1) and, for the investigator, BROWSER (Browser Rendering). One cron, for the X bot only.
+// Routes: / (check + trending), /board (checked coins: lists, filters, devs), /check (no-JS check), /r/<id> (report),
+// /docs/*, /api/check (streamed check), /api/r/<id>, /api/checks, /api/board, /api/credits, /api/now/<address>,
+// /logo/<address>, /api/telegram (bot webhook, off until configured).
 
+import { agentReady, investigate, type AgentEvent } from "./agent/investigate.ts";
 import { BRAND } from "./brand.ts";
-import { elysiumMarketAndInfo } from "./chain/elysium-api.ts";
+import { elysiumHolderShares, elysiumMarketAndInfo } from "./chain/elysium-api.ts";
 import { GECKO, geckoGet, knownImage, trendingBoard } from "./chain/gecko.ts";
 import { coinStamp, type CheckResult } from "./check/check-result.ts";
 import { runCheck, type CheckEvent } from "./check/run.ts";
 import { networkWithRpc, PRIMARY_NETWORK } from "./lib/network.ts";
 import { resolveText } from "./intake.ts";
-import { REUSE_MS, Store, visitorKey } from "./store.ts";
+import { AGENT_DAILY_CAP, boardQuery, FREE_CHECKS_PER_DAY, REUSE_MS, Store, visitorKey } from "./store.ts";
+import { marketNow } from "./chain/gecko.ts";
+import { momentum, quickHolders, scoresOf } from "./check/score.ts";
+import { boardMain } from "./web/board.ts";
+import { runXBot, xReady } from "./xbot.ts";
 import { handleTelegram, telegramReady } from "./telegram.ts";
 import { serveAsset, serveFavicon } from "./web/assets.ts";
 import { docPage } from "./web/docs.ts";
@@ -28,6 +34,15 @@ export interface Env {
   /** Secrets for the Telegram bot; the bot stays off until both exist and BRAND.telegramBot is set. */
   ELYLARP_TELEGRAM_TOKEN?: string;
   ELYLARP_TELEGRAM_SECRET?: string;
+  /** Secret: the Claude API key for the investigator. Without it (or BROWSER), checks run without the browser step. */
+  ANTHROPIC_API_KEY?: string;
+  /** Binding: Cloudflare Browser Rendering (Workers Paid). */
+  BROWSER?: Fetcher;
+  /** Optional: the investigator's model (default claude-opus-5-5) and its daily run cap (default 150). */
+  ELYLARP_AGENT_MODEL?: string;
+  ELYLARP_AGENT_DAILY_CAP?: string;
+  /** Secrets for the X bot (OAuth 1.0a user context of the bot account); off until all four and BRAND.x exist. */
+  X_API_KEY?: string; X_API_SECRET?: string; X_ACCESS_TOKEN?: string; X_ACCESS_SECRET?: string;
 }
 
 let scriptHash: Promise<string> | null = null;
@@ -46,9 +61,9 @@ async function html(body: string, status = 200, cache = "no-cache"): Promise<Res
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...extra } });
 const originOf = (env: Env, url: URL) => (BRAND.domain || env.ELYLARP_PUBLIC_URL || url.origin).replace(/\/$/, "");
 
-export type Emit = (event: CheckEvent | { t: "note"; text: string; tone?: string } | { t: "choose"; text: string; options: { label: string; value: string }[] } | { t: "reuse"; url: string; id: string; text: string }) => void;
+export type Emit = (event: CheckEvent | AgentEvent | { t: "credits"; left: number; of: number } | { t: "note"; text: string; tone?: string } | { t: "choose"; text: string; options: { label: string; value: string }[] } | { t: "reuse"; url: string; id: string; text: string }) => void;
 /** Resolves the text, applies quotas and reuse, runs the check and stores it. Returns the report id, or null. */
-export async function checkFlow(env: Env, q: string, who: string, via: "web" | "telegram", origin: string, emit: Emit): Promise<{ id: string; result: CheckResult } | null> {
+export async function checkFlow(env: Env, q: string, who: string, via: "web" | "telegram" | "x", origin: string, emit: Emit): Promise<{ id: string; result: CheckResult } | null> {
   const store = new Store(env.DB);
   const resolved = await resolveText(q);
   if (resolved.type === "refuse") { emit({ t: "error", message: resolved.reason }); return null; }
@@ -65,10 +80,25 @@ export async function checkFlow(env: Env, q: string, who: string, via: "web" | "
     }
   }
   const allowed = await store.allow(await visitorKey(who, env.ELYLARP_HASH_SALT ?? "elylarp-dev-salt"));
-  if (!allowed.ok) { emit({ t: "error", message: allowed.scope === "visitor" ? `Too many checks from you just now. Try again in ${Math.ceil(allowed.retryAfter / 60)} min.` : `${BRAND.name} has reached its hourly check limit. Try again in ${Math.ceil(allowed.retryAfter / 60)} min.` }); return null; }
+  if (!allowed.ok) {
+    const hours = Math.ceil(allowed.retryAfter / 3600);
+    emit({ t: "error", message: allowed.scope === "day" ? `You have used your ${FREE_CHECKS_PER_DAY} free checks for today. They come back in ${hours} h (midnight UTC). Opening any report stays free.` : allowed.scope === "visitor" ? `Too many checks from you just now. Try again in ${Math.ceil(allowed.retryAfter / 60)} min.` : `${BRAND.name} has reached its hourly check limit. Try again in ${Math.ceil(allowed.retryAfter / 60)} min.` });
+    return null;
+  }
+  emit({ t: "credits", left: allowed.left, of: FREE_CHECKS_PER_DAY });
   const result = await runCheck(input, { network: networkWithRpc(env.RPC_URLS), collect: { history: store.history() } }, emit);
   result.notes.push(...notes);
   if (!result.target?.contract) { emit({ t: "error", message: result.log.find((line) => /No contract|did not answer/.test(line.text))?.text ?? "No coin was found at that address on Elysium." }); return null; }
+  // 5. The investigator: uses the product in a browser and reads X and GitHub. Skipped (and said so) when not configured.
+  const at = Date.now(); emit({ t: "phase", phase: "investigate", state: "start" });
+  const cap = Number(env.ELYLARP_AGENT_DAILY_CAP) > 0 ? Number(env.ELYLARP_AGENT_DAILY_CAP) : AGENT_DAILY_CAP;
+  result.agent = !agentReady(env) ? { status: "skipped", reason: "The investigator is not configured on this server yet, so the product was not used in a browser." }
+    : !(await store.allowAgent(cap).catch(() => false)) ? { status: "skipped", reason: `The investigator has reached today's cap of ${cap} runs; the chain check ran in full.` }
+    : await investigate(result, env, emit);
+  if (result.agent.status !== "done") emit({ t: "log", phase: "investigate", text: result.agent.reason });
+  else result.missing = result.missing.filter((line) => !/not run in a browser/.test(line));
+  emit({ t: "phase", phase: "investigate", state: result.agent.status === "done" ? "done" : "failed", ms: Date.now() - at });
+  result.durationMs = Date.now() - Date.parse(result.observedAt) + (result.durationMs ?? 0);
   const id = await store.save(result, { listed, via });
   emit({ t: "result", id, listed, result } as CheckEvent);
   return { id, result };
@@ -163,9 +193,25 @@ export default {
         return html(page({ title: `$${(t.symbol ?? "?").replace(/^\$+/, "")} check`, description: `ElyLarp check of $${t.symbol ?? "?"} on Elysium: story, holders, contract and market at ${found.result.observedAt.slice(0, 16)} UTC.`, path, origin, noindex: !found.row.listed, main: reportMain(report[1], found.row, found.result, PRIMARY_NETWORK.explorerUrl) }));
       }
       const api = /^\/api\/r\/([A-Za-z0-9_-]{8,32})$/.exec(path);
-      if (api) { const found = await new Store(env.DB).report(api[1]); return found ? json({ id: api[1], listed: Boolean(found.row.listed), stamps: { story: found.result.narrative.status, holders: found.result.distribution.status, contract: coinStamp(found.result).stamp }, result: found.result }) : json({ error: "Not found." }, 404); }
+      if (api) { const found = await new Store(env.DB).report(api[1]); return found ? json({ id: api[1], listed: Boolean(found.row.listed), scores: scoresOf(found.result), stamps: { story: found.result.narrative.status, holders: found.result.distribution.status, contract: coinStamp(found.result).stamp }, result: found.result }) : json({ error: "Not found." }, 404); }
       if (path === "/api/board") { const board = await trendingBoard(); const verdicts = await new Store(env.DB).verdicts((board ?? []).map((row) => row.address)); return json({ source: "GeckoTerminal", board: (board ?? []).map((row) => ({ ...row, check: verdicts.get(row.address) ? { id: verdicts.get(row.address)!.id, story: verdicts.get(row.address)!.story, holders: verdicts.get(row.address)!.holders, contract: verdicts.get(row.address)!.contract } : null })) }); }
-      if (path === "/api/health") return json({ ok: true, network: PRIMARY_NETWORK.chainId, telegram: telegramReady(env) });
+      if (path === "/api/health") return json({ ok: true, network: PRIMARY_NETWORK.chainId, telegram: telegramReady(env), x: xReady(env), investigator: agentReady(env) });
+      if (path === "/api/credits") return json(await new Store(env.DB).credits(await visitorKey(who, env.ELYLARP_HASH_SALT ?? "elylarp-dev-salt")));
+      if (path === "/board") {
+        const store = new Store(env.DB); const query = boardQuery(url.searchParams);
+        const [rows, devs, most] = await Promise.all([store.board(query), store.devs(), store.board({ ...query, list: "most", q: "", story: "any", holders: "any", limit: 8 })]);
+        return html(page({ title: "Checked coins", path, origin, active: "board", main: boardMain(query, rows, devs, most, url.searchParams.get("view") === "cards" ? "cards" : "table") }));
+      }
+      if (path === "/api/checks") { const query = boardQuery(url.searchParams); return json({ query, rows: await new Store(env.DB).board(query) }); }
+      const quick = /^\/api\/quick\/(0x[0-9a-fA-F]{40})$/.exec(path);
+      if (quick) { const index = await elysiumHolderShares(quick[1]).catch(() => null); return json(index ? { ...quickHolders(index), source: "AgoraDEX holder index (not replayed)" } : { word: null }, 200, { "cache-control": "public, max-age=120" }); }
+      const now = /^\/api\/now\/(0x[0-9a-fA-F]{40})$/.exec(path);
+      if (now) {
+        // "Right now" for a coin page: the market's live move, and how far the price has moved since a given check.
+        const m = await marketNow(now[1].toLowerCase()).catch(() => null);
+        const at = Number(url.searchParams.get("since"));
+        return json({ market: m ? { priceUsd: m.priceUsd, change: m.change, poolCreatedAt: m.poolCreatedAt, source: m.source, observedAt: m.observedAt } : null, momentum: momentum(m?.change), sinceCheck: m?.priceUsd && Number.isFinite(at) && at > 0 ? m.priceUsd / at - 1 : null }, 200, { "cache-control": "public, max-age=30" });
+      }
       const coin = /^\/coin\/(0x[0-9a-fA-F]{40})$/.exec(path);
       if (coin) { const latest = await new Store(env.DB).latestFor(coin[1]); return Response.redirect(latest ? `${origin}/r/${latest.id}` : `${origin}/?q=${coin[1].toLowerCase()}`, 302); }
       const logoMatch = /^\/logo\/(0x[0-9a-fA-F]{40})$/.exec(path);
@@ -177,6 +223,11 @@ export default {
       console.error("request failed", path, error instanceof Error ? error.message : "unknown");
       return html(page({ title: "Something broke", path, origin, noindex: true, main: `<section class="lead"><div><h1>Something broke on our side.</h1><p>Nothing you did. Try again in a moment, or <a href="/">go home</a>.</p></div></section>` }), 500, "no-store");
     }
+  },
+  /** The X bot reads its mentions every few minutes (the only scheduled work; it returns at once while the bot is off). */
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (!xReady(env)) return;
+    ctx.waitUntil(runXBot(env, originOf(env, new URL(env.ELYLARP_PUBLIC_URL || "https://elylarp.app"))).catch((error: Error) => console.error("x bot", error.message)));
   },
 } satisfies ExportedHandler<Env>;
 

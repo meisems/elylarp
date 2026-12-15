@@ -3,7 +3,7 @@
 Paste an Elysium coin (chain 99901) and ElyLarp runs one check you can watch step by step: is its story real, are its
 holders spread out, and what is it doing right now. It reads the contract and replays every Transfer on chain, reads the
 coin's own website, X profile, Telegram page and listed description, and says which claims the chain or the pages
-show and which are only said. There is no 0–100 score: each answer is a plain verdict word with its evidence.
+show and which are only said. An AI investigator then uses the product in a real browser. Each check gets a story score and a holder score (0–100, each with a word), a total, and the evidence behind them.
 
 - **Story:** Holds up · Half there · Just talk · Larp
 - **Holders:** Spread out · Bunched · Not read (when the full transfer history could not be read)

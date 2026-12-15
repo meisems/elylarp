@@ -423,3 +423,14 @@ export async function elysiumHolders(address: string, fetcher?: Fetcher): Promis
   }
   return null;
 }
+
+/** AgoraDEX's holder index with each wallet's share (converted to percent of supply) and tags, for the quick holder word before a check. */
+export async function elysiumHolderShares(address: string, fetcher?: Fetcher): Promise<{ holders: { share: number; pool: boolean; contract: boolean; dev: boolean }[] } | null> {
+  const body = await apiGet(`${AGORA_SITE}/api/tokens/${address.toLowerCase()}/holders?limit=50`, 120, fetcher);
+  if (!body || !Array.isArray(body.holders)) return null;
+  const holders = body.holders.filter((item): item is Json => Boolean(item) && typeof item === "object")
+    // AgoraDEX gives share as a fraction of supply (0.138 = 13.8%); burn addresses count as infrastructure, like pools.
+    .map((r) => ({ share: (num(r.share) ?? 0) * 100, pool: r.tag === "pool" || r.tag === "burn", contract: r.contract === true, dev: r.tag === "dev" }))
+    .filter((h) => h.share > 0);
+  return holders.length ? { holders } : null;
+}
