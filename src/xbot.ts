@@ -109,13 +109,53 @@ export async function oauthHeader(method: string, url: string, keys: { key: stri
   return `OAuth ${Object.entries({ ...oauth, oauth_signature: signature }).map(([k, v]) => `${enc(k)}="${enc(v)}"`).join(", ")}`;
 }
 
-/** The coin asked about in a mention: the text after "@bot check", or after the mention itself. Null when not asked. */
+export interface MentionTweet {
+  id: string;
+  text: string;
+  author_id?: string;
+  in_reply_to_user_id?: string;
+  referenced_tweets?: { type: "replied_to" | "quoted" | "retweeted"; id: string }[];
+  entities?: { urls?: { url?: string; expanded_url?: string }[] };
+}
+
+const HAS_COIN_HINT = /0x[0-9a-fA-F]{40}|\$[A-Za-z][A-Za-z0-9]{0,14}\b|https?:\/\/\S+/;
+
+function expandTweetText(tweet: Pick<MentionTweet, "text" | "entities">): string {
+  let text = tweet.text;
+  for (const u of tweet.entities?.urls ?? []) {
+    const exp = u.expanded_url;
+    if (!exp || /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^/]+\/status\//i.test(exp)) continue;
+    if (u.url && text.includes(u.url)) text = text.replace(u.url, exp);
+    else if (!text.includes(exp)) text += ` ${exp}`;
+  }
+  return text.replace(/https:\/\/t\.co\/\S+/g, "").trim();
+}
+
+/** The coin asked about in a mention: text after "@bot check" / "@bot", or coin text before "@bot". Null when none. */
 export function mentionQuery(text: string, handle: string): string | null {
   const cleaned = text.replace(/https:\/\/t\.co\/\S+/g, "").trim();
-  const match = new RegExp(`@${handle}\\b[\\s,:]*(?:check|scan|larp\\??)?\\s*(.*)$`, "is").exec(cleaned);
+  const re = new RegExp(`@${handle}\\b[\\s,:]*(?:check|scan|larp\\??)?\\s*(.*)$`, "is");
+  const match = re.exec(cleaned);
   if (!match) return null;
   const rest = match[1].replace(/@\w+/g, "").trim();
-  return rest || null;
+  if (rest) return rest;
+  const before = cleaned.slice(0, match.index).replace(/@\w+/g, "").trim();
+  return HAS_COIN_HINT.test(before) ? before : null;
+}
+
+/** Resolves a check query from the mention itself, or from a replied-to/quoted project post when the mention tags @bot. */
+export function resolveMentionQuery(mention: MentionTweet, ref: MentionTweet | null, handle: string): string | null {
+  const mText = expandTweetText(mention);
+  const direct = mentionQuery(mText, handle);
+  if (direct && HAS_COIN_HINT.test(direct)) return direct;
+  if (ref) {
+    const rText = expandTweetText(ref);
+    if (HAS_COIN_HINT.test(rText)) return direct ? `${rText} ${direct}` : rText;
+  }
+  if (!direct) return null;
+  const explicitCmd = new RegExp(`@${handle}\\b[\\s,:]*(?:check|scan|larp)\\b`, "i").test(mText);
+  const singleTicker = /^[A-Za-z][A-Za-z0-9]{1,14}$/.test(direct);
+  return explicitCmd || singleTicker ? direct : null;
 }
 
 export async function runXBot(env: Env, origin: string, fetcher: typeof fetch = (i, init) => fetch(i, init)): Promise<void> {
@@ -137,13 +177,20 @@ export async function runXBot(env: Env, origin: string, fetcher: typeof fetch = 
   let me = await store.getKv("x:me");
   if (!me) { const who = await call("GET", "https://api.x.com/2/users/me"); me = String((who.data as { id?: string } | undefined)?.id ?? ""); if (!me) return; await store.setKv("x:me", me); }
   const since = await store.getKv("x:since");
-  const url = `https://api.x.com/2/users/${me}/mentions?max_results=${Math.max(5, X_LIMITS.mentionsPerRun)}&tweet.fields=author_id,referenced_tweets${since ? `&since_id=${since}` : ""}`;
-  const page = await call("GET", url);
-  const mentions = ((page.data ?? []) as { id: string; text: string; author_id?: string }[]).slice(0, X_LIMITS.mentionsPerRun).reverse();
+  const url = `https://api.x.com/2/users/${me}/mentions?max_results=${Math.max(5, X_LIMITS.mentionsPerRun)}&tweet.fields=author_id,in_reply_to_user_id,referenced_tweets,entities&expansions=referenced_tweets.id${since ? `&since_id=${since}` : ""}`;
+  const page = await call("GET", url) as { data?: MentionTweet[]; includes?: { tweets?: MentionTweet[] } };
+  const byId = new Map((page.includes?.tweets ?? []).map((tweet) => [tweet.id, tweet]));
+  const mentions = (page.data ?? []).slice(0, X_LIMITS.mentionsPerRun).reverse();
   for (const mention of mentions) {
     await store.setKv("x:since", mention.id); // Advance first: a mention is answered at most once, even if the reply fails.
-    if (mention.author_id === me) continue;
-    const q = mentionQuery(mention.text, BRAND.x!); if (!q) continue;
+    if (mention.author_id === me || mention.in_reply_to_user_id === me) continue;
+    const parentId = mention.referenced_tweets?.find((r) => r.type === "replied_to")?.id;
+    const parent = parentId ? byId.get(parentId) : undefined;
+    if (parent?.author_id === me) continue;
+    const quotedId = mention.referenced_tweets?.find((r) => r.type === "quoted")?.id;
+    const quoted = quotedId ? byId.get(quotedId) : undefined;
+    const ref = (parent && parent.author_id !== me ? parent : null) ?? (quoted && quoted.author_id !== me ? quoted : null);
+    const q = resolveMentionQuery(mention, ref, BRAND.x!); if (!q) continue;
     let failure = "";
     const done = await checkFlow(env, q, `x:${mention.author_id ?? mention.id}`, "x", origin, (event) => { if (event.t === "error") failure = event.message; if (event.t === "choose") failure = `${event.text} Reply with the contract address.`; }).catch(() => null);
     const text = done ? replyText(done.result, `${origin}/r/${done.id}`) : `${(failure || "No Elysium coin found in that post.").slice(0, 230)}`;

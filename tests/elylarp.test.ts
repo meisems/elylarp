@@ -16,7 +16,7 @@ import { scoresOf } from "../src/check/score.ts";
 import type { CheckResult } from "../src/check/check-result.ts";
 import { memoryD1 } from "./d1.ts";
 import worker from "../src/index.ts";
-import { finishXAuth, runXBot, startXAuth, xReady } from "../src/xbot.ts";
+import { finishXAuth, mentionQuery, resolveMentionQuery, runXBot, startXAuth, xReady } from "../src/xbot.ts";
 
 const LEASH = "0x0d442948a8748f0296af853c85ec054d875c010f";
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/leash-report.json", import.meta.url), "utf8")).result as CheckResult;
@@ -403,4 +403,45 @@ test("X bot OAuth 2.0: xReady, PKCE auth start/finish, and token refresh rotatio
   assert.equal(rotated.accessToken, "acc-2");
   assert.equal(rotated.refreshToken, "ref-2");
   assert.ok(seenCalls.some((c) => c.includes("/2/users/999/mentions")));
+});
+
+test("X bot mentions: reads other projects' contracts from post/mention, ignores casual chatter, and skips replies on own posts", async () => {
+  assert.equal(mentionQuery(`${LEASH} @ElyLarp`, "ElyLarp"), LEASH);
+  assert.equal(mentionQuery("hey @ElyLarp", "ElyLarp"), null);
+  assert.equal(resolveMentionQuery({ id: "1", text: "@ElyLarp nice thread!" }, null, "ElyLarp"), null);
+
+  const projectPost = { id: "100", author_id: "777", text: `New launch on Elysium! CA: ${LEASH} https://t.co/abc`, entities: { urls: [{ url: "https://t.co/abc", expanded_url: "https://getleash.app" }] } };
+  const q1 = resolveMentionQuery({ id: "101", author_id: "555", text: "@ElyLarp check" }, projectPost, "ElyLarp");
+  assert.ok(q1 && q1.includes(LEASH) && q1.includes("https://getleash.app"));
+
+  const q2 = resolveMentionQuery({ id: "102", author_id: "555", text: "@ElyLarp" }, projectPost, "ElyLarp");
+  assert.ok(q2 && q2.includes(LEASH));
+
+  // Own-post skip test in runXBot: mentions replying to me (in_reply_to_user_id === "999" or parent author_id === "999") never trigger POST /2/tweets
+  const e = { ...env(), X_CLIENT_ID: "cid-1", X_CLIENT_SECRET: "csec-1" };
+  const store = new Store(e.DB);
+  await store.setKv("x:me", "999");
+  await store.setKv("x:oauth2", JSON.stringify({ accessToken: "acc-ok", refreshToken: "ref-ok", expiresAt: Date.now() + 3_600_000 }));
+  let posted = 0;
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    if (u.startsWith("https://api.x.com/2/users/999/mentions")) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: "m2", author_id: "555", text: `@ElyLarp check ${LEASH}`, referenced_tweets: [{ type: "replied_to", id: "p1" }] },
+          { id: "m1", author_id: "555", in_reply_to_user_id: "999", text: `@ElyLarp check ${LEASH}` },
+        ],
+        includes: { tweets: [{ id: "p1", author_id: "999", text: "Our own post on ElyLarp" }] },
+      }), { status: 200 });
+    }
+    if (u === "https://api.x.com/2/tweets" && init?.method === "POST") {
+      posted++;
+      return new Response(JSON.stringify({ data: { id: "r1" } }), { status: 200 });
+    }
+    return new Response("unexpected", { status: 404 });
+  }) as typeof fetch;
+
+  await runXBot(e as never, "https://elylarp.app", mockFetch);
+  assert.equal(posted, 0, "must never reply to mentions on own posts");
+  assert.equal(await store.getKv("x:since"), "m2");
 });
