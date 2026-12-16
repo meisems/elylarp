@@ -1,6 +1,6 @@
 // ElyLarp Worker. Non-secret settings only. Secrets are set on the Worker (dashboard → Settings → Variables and
 // Secrets), never here: ELYLARP_HASH_SALT (recommended), ANTHROPIC_API_KEY (the investigator), ELYLARP_TELEGRAM_TOKEN
-// and ELYLARP_TELEGRAM_SECRET (Telegram bot), X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN and X_ACCESS_SECRET (X bot).
+// and ELYLARP_TELEGRAM_SECRET (Telegram bot), X_CLIENT_ID and X_CLIENT_SECRET (X OAuth 2.0 bot; legacy X_* optional).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "elylarp",
@@ -14,8 +14,8 @@
   // Hashed images (public/img) and their cache headers (public/_headers), served before the Worker.
   "assets": { "directory": "./public" },
   "vars": {
-    // Set to the custom domain once the owner picks one (BRAND.domain in src/brand.ts takes precedence).
-    "ELYLARP_PUBLIC_URL": "",
+    // Public origin for scheduled X bot replies (BRAND.domain in src/brand.ts takes precedence).
+    "ELYLARP_PUBLIC_URL": "https://elylarp.app",
     // Comma-separated Elysium (chain 99901) public RPC endpoints, tried with per-isolate failover and resting.
     "RPC_URLS": "https://rpc.elysium.kinetiq.xyz,https://rpc.montramarkets.xyz,https://rpc.agoradex.app,https://rpc.elyscan.live,https://rpc.mesa.cx,https://rpc.betweenquotes.xyz,https://rpc.ascendlaunch.xyz,https://rpc.chainzy.io,https://rpc-live.boxa.club,https://rpc.boxa.club"
   },

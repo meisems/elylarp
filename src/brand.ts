@@ -7,10 +7,10 @@ export const BRAND = {
   tagline: "Is this Elysium coin's story real?",
   /** Chain 99901 is the only network ElyLarp reads. */
   chainId: 99901,
-  /** UNSET: the public domain (e.g. "https://elylarp.example"). Until then, the request's own origin is used. */
-  domain: null as string | null,
-  /** UNSET: X handle without "@". */
-  x: null as string | null,
+  /** Public origin for reports and bot replies. */
+  domain: "https://elylarp.app" as string | null,
+  /** X handle without "@". */
+  x: "ElyLarp" as string | null,
   /** UNSET: Telegram bot username without "@" (the bot is off until this and its token secret exist). */
   telegramBot: null as string | null,
   /** UNSET: Telegram community link. */

@@ -15,7 +15,7 @@ import { AGENT_DAILY_CAP, boardQuery, FREE_CHECKS_PER_DAY, REUSE_MS, Store, visi
 import { marketNow } from "./chain/gecko.ts";
 import { momentum, quickHolders, scoresOf } from "./check/score.ts";
 import { boardMain } from "./web/board.ts";
-import { runXBot, xReady } from "./xbot.ts";
+import { runXBot, startXAuth, finishXAuth, xReady } from "./xbot.ts";
 import { handleTelegram, telegramReady } from "./telegram.ts";
 import { serveAsset, serveFavicon } from "./web/assets.ts";
 import { docPage } from "./web/docs.ts";
@@ -41,7 +41,8 @@ export interface Env {
   /** Optional: the investigator's model (default claude-opus-5-5) and its daily run cap (default 150). */
   ELYLARP_AGENT_MODEL?: string;
   ELYLARP_AGENT_DAILY_CAP?: string;
-  /** Secrets for the X bot (OAuth 1.0a user context of the bot account); off until all four and BRAND.x exist. */
+  /** Secrets for the X bot: OAuth 2.0 (X_CLIENT_ID + X_CLIENT_SECRET + D1 kv tokens) or legacy OAuth 1.0a. */
+  X_CLIENT_ID?: string; X_CLIENT_SECRET?: string; X_REFRESH_TOKEN?: string; X_SETUP_SECRET?: string;
   X_API_KEY?: string; X_API_SECRET?: string; X_ACCESS_TOKEN?: string; X_ACCESS_SECRET?: string;
 }
 
@@ -196,6 +197,24 @@ export default {
       if (api) { const found = await new Store(env.DB).report(api[1]); return found ? json({ id: api[1], listed: Boolean(found.row.listed), scores: scoresOf(found.result), stamps: { story: found.result.narrative.status, holders: found.result.distribution.status, contract: coinStamp(found.result).stamp }, result: found.result }) : json({ error: "Not found." }, 404); }
       if (path === "/api/board") { const board = await trendingBoard(); const verdicts = await new Store(env.DB).verdicts((board ?? []).map((row) => row.address)); return json({ source: "GeckoTerminal", board: (board ?? []).map((row) => ({ ...row, check: verdicts.get(row.address) ? { id: verdicts.get(row.address)!.id, story: verdicts.get(row.address)!.story, holders: verdicts.get(row.address)!.holders, contract: verdicts.get(row.address)!.contract } : null })) }); }
       if (path === "/api/health") return json({ ok: true, network: PRIMARY_NETWORK.chainId, telegram: telegramReady(env), x: xReady(env), investigator: agentReady(env) });
+      if (path === "/api/x/auth") {
+        if (!env.X_SETUP_SECRET || url.searchParams.get("secret") !== env.X_SETUP_SECRET) return json({ error: "Not found." }, 404);
+        if (!env.X_CLIENT_ID || !env.X_CLIENT_SECRET) return json({ error: "X OAuth 2.0 credentials are not set." }, 503);
+        return Response.redirect(await startXAuth(env, `${url.origin}/api/x/callback`), 302);
+      }
+      if (path === "/api/x/callback") {
+        if (!env.X_CLIENT_ID || !env.X_CLIENT_SECRET) return json({ error: "X OAuth 2.0 credentials are not set." }, 503);
+        const err = url.searchParams.get("error");
+        if (err) return json({ ok: false, error: err, description: url.searchParams.get("error_description") ?? "" }, 400);
+        const code = url.searchParams.get("code") ?? ""; const state = url.searchParams.get("state") ?? "";
+        if (!code || !state) return json({ ok: false, error: "Missing code or state." }, 400);
+        try {
+          const user = await finishXAuth(env, code, state);
+          return json({ ok: true, connected: true, user });
+        } catch (error) {
+          return json({ ok: false, error: error instanceof Error ? error.message : "OAuth callback failed." }, 400);
+        }
+      }
       if (path === "/api/credits") return json(await new Store(env.DB).credits(await visitorKey(who, env.ELYLARP_HASH_SALT ?? "elylarp-dev-salt")));
       if (path === "/board") {
         const store = new Store(env.DB); const query = boardQuery(url.searchParams);

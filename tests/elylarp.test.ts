@@ -16,6 +16,7 @@ import { scoresOf } from "../src/check/score.ts";
 import type { CheckResult } from "../src/check/check-result.ts";
 import { memoryD1 } from "./d1.ts";
 import worker from "../src/index.ts";
+import { finishXAuth, runXBot, startXAuth, xReady } from "../src/xbot.ts";
 
 const LEASH = "0x0d442948a8748f0296af853c85ec054d875c010f";
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/leash-report.json", import.meta.url), "utf8")).result as CheckResult;
@@ -353,4 +354,53 @@ test("elysiumMarketAndInfo & indexed-verified distribution: converts HYPE stats 
   } finally {
     resetElysiumApiMemo();
   }
+});
+
+test("X bot OAuth 2.0: xReady, PKCE auth start/finish, and token refresh rotation in D1 kv", async () => {
+  const e = { ...env(), X_CLIENT_ID: "cid-1", X_CLIENT_SECRET: "csec-1" };
+  assert.equal(xReady(env() as never), false);
+  assert.equal(xReady(e as never), true);
+
+  const authUrl = new URL(await startXAuth(e as never, "https://elylarp.app/api/x/callback"));
+  assert.equal(authUrl.origin + authUrl.pathname, "https://x.com/i/oauth2/authorize");
+  const state = authUrl.searchParams.get("state")!;
+  assert.ok(state && authUrl.searchParams.get("code_challenge"));
+
+  const seenCalls: string[] = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    seenCalls.push(`${init?.method ?? "GET"} ${u}`);
+    if (u === "https://api.x.com/2/oauth2/token") {
+      const body = String(init?.body ?? "");
+      if (body.includes("grant_type=authorization_code")) {
+        return new Response(JSON.stringify({ access_token: "acc-1", refresh_token: "ref-1", expires_in: 7200 }), { status: 200 });
+      }
+      if (body.includes("grant_type=refresh_token")) {
+        assert.match(body, /refresh_token=ref-1/);
+        return new Response(JSON.stringify({ access_token: "acc-2", refresh_token: "ref-2", expires_in: 7200 }), { status: 200 });
+      }
+    }
+    if (u === "https://api.x.com/2/users/me") {
+      return new Response(JSON.stringify({ data: { id: "999", username: "ElyLarp" } }), { status: 200 });
+    }
+    if (u.startsWith("https://api.x.com/2/users/999/mentions")) {
+      assert.equal((init?.headers as Record<string, string>)?.authorization, "Bearer acc-2");
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }
+    return new Response("unexpected", { status: 404 });
+  }) as typeof fetch;
+
+  const user = await finishXAuth(e as never, "auth-code-1", state, mockFetch);
+  assert.deepEqual(user, { id: "999", username: "ElyLarp" });
+  const store = new Store(e.DB);
+  assert.equal(await store.getKv("x:pkce"), "");
+  assert.equal(await store.getKv("x:me"), "999");
+
+  // Expire accessToken in kv to exercise refresh_token rotation
+  await store.setKv("x:oauth2", JSON.stringify({ accessToken: "acc-1", refreshToken: "ref-1", expiresAt: Date.now() - 1000 }));
+  await runXBot(e as never, "https://elylarp.app", mockFetch);
+  const rotated = JSON.parse((await store.getKv("x:oauth2"))!);
+  assert.equal(rotated.accessToken, "acc-2");
+  assert.equal(rotated.refreshToken, "ref-2");
+  assert.ok(seenCalls.some((c) => c.includes("/2/users/999/mentions")));
 });
