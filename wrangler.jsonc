@@ -24,7 +24,7 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "elylarp", "database_id": "007b936c-0a51-4cac-bce9-e5ebc33fada4", "migrations_dir": "migrations" }
   ],
-  // One cron: the X bot reads its mentions every 5 minutes. It returns at once while the bot is not configured.
-  "triggers": { "crons": ["*/5 * * * *"] }
+  // One cron: the X bot reads its mentions every 2 minutes. It returns at once while the bot is not configured.
+  "triggers": { "crons": ["*/2 * * * *"] }
   // No Durable Objects.
 }
